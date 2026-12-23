@@ -23,7 +23,6 @@ export type CurrentProjectExportsData = Ok<ExportsClient["projects"][":id"]["exp
 export type ProjectRenderStatesData = Ok<ExportsClient["projects"][":id"]["exports"]["render-states"]["$get"]>;
 export type ExportBundleListData = Ok<ExportsClient["projects"][":id"]["export-bundles"]["$get"]>;
 export type ExportBundleData = Ok<ExportsClient["projects"][":id"]["export-bundles"][":bundleId"]["$get"]>;
-export type TimelineSourceGrant = Ok<ExportsClient["projects"][":id"]["clips"][":clipId"]["timeline-source"]["$get"]>;
 
 /** Query-key resources of the exports domain. */
 export const EXPORT_RESOURCES = {

@@ -1,37 +1,30 @@
 "use client";
 
-import { PlanLimitNotice } from "../../../../../../_components/plan-limit-notice";
-import { LockedButton, useUpgrade, type UpgradePrompt } from "../../../../../../_components/upgrade";
-import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
-import { browserFailureFromApiError } from "@/lib/publishing-client";
+import { LockedButton, type UpgradePrompt } from "../../../../../../_components/upgrade";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CLIENT_ERROR_CODES, isApiError, type WorkspaceScope } from "@narriflow/api-client/core";
+import { CLIENT_ERROR_CODES, type WorkspaceScope } from "@narriflow/api-client/core";
 import {
 	type ClipExportDetailData,
 	createExportsClient,
 	exportCommands,
 	exportQueries,
 	fetchSubtitleFile,
-	fetchTimelineArchive,
 	invalidateAfterExportChange,
 } from "@narriflow/api-client/exports";
-import { nextStreamDown, useProgressStream } from "@narriflow/api-client/progress";
+import { PROGRESS_REFRESH_WINDOW_MS, nextStreamDown, useProgressStream } from "@narriflow/api-client/progress";
 import { clearProjectAccess } from "@narriflow/api-client/projects";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import Link from "next/link";
-import { Box, Flex, Grid, HStack, Image, Portal, Stack, Text, Tooltip } from "@chakra-ui/react";
+import { Box, Flex, Grid, HStack, Stack, Text } from "@chakra-ui/react";
 import {
 	AlertTriangle,
 	ArrowLeft,
 	Check,
-	Clapperboard,
 	Clock3,
 	Copy,
 	Download,
 	FileText,
-	Film,
-	Info,
 	Link2,
 	Lock,
 	RefreshCw,
@@ -45,20 +38,13 @@ import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { CLIP_EXPORT_RESOLUTION_LABELS, type ClipExportSnapshot } from "@narriflow/validators";
 import { downloadUrl, saveBlob } from "@/lib/download";
-import { type ExportProgress, reportExportProgress, startExportProgress, tickExportProgress } from "@/lib/export-progress";
 import { formatDateTime, formatDuration, formatFileSize } from "@/lib/format";
-import { DISPLAY_TICK_MS } from "@/lib/progress-estimate";
 import { renderFailureMessage } from "../../../../render-status";
-import { ACTIVE_EXPORT_STATUSES, exportRefreshMs } from "./export-delivery-poll";
-
-
-const TIMELINE_DOWNLOADS = [
-	{ format: "xmeml", label: "Premiere", hint: "XML timeline" },
-	{ format: "fcpxml", label: "Final Cut, Resolve", hint: "FCPXML timeline" },
-	{ format: "edl", label: "EDL", hint: "Any editor" },
-] as const;
-
-type TimelineTarget = (typeof TIMELINE_DOWNLOADS)[number]["format"] | "source";
+import { ErrorLine, InfoTip, Section, TILE_PROPS, Tile, TileBody } from "./delivery-tiles";
+import { EditorPackageSection } from "./editor-package-section";
+import { ACTIVE_EXPORT_STATUSES, exportRefreshMs, packagesPreparing } from "./export-delivery-poll";
+import { useExportPercent } from "./use-export-percent";
+import { useHeldFileUrl } from "./use-held-file-url";
 
 /** Older than this, a snapshot read on return to the tab is refreshed. Its file URLs are signed for an hour, or less near retention. */
 const SNAPSHOT_RESUME_AGE_MS = 10 * 60_000;
@@ -99,21 +85,24 @@ export function exportStatusCopy({ status, variants, progress }: Pick<ClipExport
 export function ExportDeliveryClient({
 	initialExport,
 	initialSeq,
-	timelineRequirement,
-	timelineUpgrade,
+	editorPackageRequirement,
+	editorPackageUpgrade,
 	canEdit,
+	canPrepare,
 	publishingUpgrade,
 	canSendForReview,
 	reviewUpgrade,
 }: {
-	initialExport: ClipExportSnapshot;
+	initialExport: Omit<ClipExportDetailData, "lastSeq">;
 	initialSeq: number;
-	/** Why the plan can't download editor timelines, computed server-side; `null` when it can. */
-	timelineRequirement: string | null;
-	/** The plan that unlocks timelines; `null` when the plan already allows them. */
-	timelineUpgrade: UpgradePrompt | null;
+	/** Why the plan can't make editor packages; `null` when it can. */
+	editorPackageRequirement: string | null;
+	/** The plan that unlocks editor packages; `null` when the plan already allows them. */
+	editorPackageUpgrade: UpgradePrompt | null;
 	/** Role and workspace status allow links, retries and publishing; downloads stay open to every member. */
 	canEdit: boolean;
+	/** Role and workspace status allow starting renders, so also making an editor package. */
+	canPrepare: boolean;
 	/** What unlocks publishing; `null` when the plan already publishes. */
 	publishingUpgrade: UpgradePrompt | null;
 	/** Role allows starting a review round (`review.manage`). */
@@ -121,7 +110,6 @@ export function ExportDeliveryClient({
 	/** What unlocks review rooms; `null` when the plan has them. */
 	reviewUpgrade: UpgradePrompt | null;
 }) {
-	const { openUpgrade } = useUpgrade();
 	const runtime = useApiRuntime();
 	const selectedScope = useWorkspaceScope();
 	if (!selectedScope) throw new Error("The export page requires a selected Workspace");
@@ -140,9 +128,6 @@ export function ExportDeliveryClient({
 		null,
 	);
 	const [actionError, setActionError] = useState<string | null>(null);
-	const [timelineTarget, setTimelineTarget] = useState<TimelineTarget | null>(null);
-	const [timelineError, setTimelineError] = useState<string | null>(null);
-	const [timelineNote, setTimelineNote] = useState<string | null>(null);
 	const [subtitleFormat, setSubtitleFormat] = useState<"srt" | "vtt" | null>(null);
 	const lastSeqRef = useRef(initialSeq);
 	const [streamDown, setStreamDown] = useState(false);
@@ -161,7 +146,7 @@ export function ExportDeliveryClient({
 		refetchIntervalInBackground: false,
 	});
 	// The last good read; the screen unmounts this view in the render where the read is gone.
-	const lastRead = useRef<ClipExportDetailData>({ ...initialExport, lastSeq: initialSeq } as ClipExportDetailData);
+	const lastRead = useRef<ClipExportDetailData>({ ...initialExport, lastSeq: initialSeq });
 	if (detail.data) lastRead.current = detail.data;
 	const { lastSeq: _lastSeq, ...data } = lastRead.current;
 	const active = ACTIVE_EXPORT_STATUSES.has(data.status);
@@ -198,11 +183,26 @@ export function ExportDeliveryClient({
 	const reread = useCallback(() => {
 		void clearProjectAccess(queryClient, scope, projectId);
 	}, [queryClient, scope, projectId]);
+	const packageRefresh = useRef<ReturnType<typeof setTimeout> | null>(null);
+	useEffect(() => () => {
+		if (packageRefresh.current) clearTimeout(packageRefresh.current);
+	}, []);
 	useProgressStream(runtime, scope, projectId, {
-		enabled: active,
+		// A package is made after the export settled, so it keeps the stream open by itself.
+		enabled: active || packagesPreparing(data),
 		sinceSeq: lastSeqRef.current,
 		onEvent: (event) => {
 			lastSeqRef.current = Math.max(lastSeqRef.current, event.seq);
+			// A package's events name the package, not this export, so the hub's own refresh misses this read.
+			// It follows them here in the same window; the end of the run refreshes every export at once.
+			const { editorPackages } = lastRead.current;
+			const moved = event.changes?.some((change) => change.kind === "export" && editorPackages.some((item) => item.id === change.id));
+			if (moved && !packageRefresh.current) {
+				packageRefresh.current = setTimeout(() => {
+					packageRefresh.current = null;
+					void refresh();
+				}, PROGRESS_REFRESH_WINDOW_MS);
+			}
 		},
 		onStatus: (status) => setStreamDown((previous) => nextStreamDown(previous, status)),
 		// After a real drop (a routine renewal stays open), events may have been missed and file URLs may have aged.
@@ -283,7 +283,7 @@ export function ExportDeliveryClient({
 		try {
 			const next = await exportCommands.retry(client, projectId, clipId, data.id);
 			// Show the requeued formats at once; the invalidation below re-reads the rest (credits, lists).
-			queryClient.setQueryData(detailOptions.queryKey, { ...(next as ClipExportSnapshot), lastSeq: lastSeqRef.current });
+			queryClient.setQueryData(detailOptions.queryKey, { ...lastRead.current, ...(next as ClipExportSnapshot), lastSeq: lastSeqRef.current });
 			void invalidateAfterExportChange(queryClient, scope, projectId);
 		} catch {
 			setActionError("The failed variants could not be requeued. Try again.");
@@ -305,42 +305,27 @@ export function ExportDeliveryClient({
 		}
 	}
 
-	// The timeline ZIP is fetched, not linked, so a refusal shows its message
-	// instead of downloading an error page, and the revision shown is the one
-	// the response was cut from.
-	async function downloadTimeline(target: TimelineTarget) {
-		setTimelineTarget(target);
-		setTimelineError(null);
-		setTimelineNote(null);
-		try {
-			if (target === "source") {
-				const grant = await exportCommands.timelineSourceGrant(client, projectId, clipId);
-				downloadUrl(grant.downloadUrl, grant.fileName);
-				setTimelineNote(`Downloading ${grant.fileName}.`);
-				return;
-			}
-			const archive = await fetchTimelineArchive(client, projectId, clipId, target);
-			saveBlob(archive.blob, archive.fileName);
-			setTimelineNote(
-				`Downloaded ${archive.fileName}${archive.editorRevision !== null ? `, cut from edit v${archive.editorRevision}` : ""}.`,
-			);
-		} catch (failure) {
-			if (isApiError(failure) && failure.status === 402) {
-				const prompt = upgradePromptFromFailure(browserFailureFromApiError(failure));
-				if (prompt) openUpgrade(prompt);
-			}
-			setTimelineError(
-				isApiError(failure) && failure.message ? failure.message : "The timeline could not be downloaded. Try again.",
-			);
-		} finally {
-			setTimelineTarget(null);
-		}
+	/** Starts one format's editor package and shows it at once. Asking twice returns the same one. */
+	async function prepareEditorPackage(variantId: string) {
+		const created = await exportCommands.createEditorPackage(client, projectId, clipId, data.id, variantId);
+		// A read that began before the package existed must not hide it.
+		await queryClient.cancelQueries({ queryKey: detailOptions.queryKey });
+		queryClient.setQueryData(detailOptions.queryKey, (current) => current && {
+			...current,
+			editorPackages: [...current.editorPackages.filter((item) => item.variantId !== created.variantId), created],
+		});
 	}
 
-	const timelineLocked = timelineRequirement !== null;
+	/** The link is private and short-lived: it is asked for on the click and used at once. */
+	async function downloadEditorPackage(variantId: string) {
+		const grant = await exportCommands.editorPackageDownload(client, projectId, clipId, data.id, variantId);
+		downloadUrl(grant.downloadUrl, grant.fileName);
+	}
+
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const ambientRef = useRef<HTMLCanvasElement>(null);
-	useAmbientGlow(videoRef, ambientRef, selected?.previewUrl ?? selected?.downloadUrl ?? null);
+	const video = useHeldFileUrl(selected?.id ?? "", selected?.previewUrl ?? selected?.downloadUrl ?? null, detail.dataUpdatedAt);
+	useAmbientGlow(videoRef, ambientRef, video.url);
 
 	const ratio =
 		selected?.aspectRatio === "9:16"
@@ -482,7 +467,8 @@ export function ExportDeliveryClient({
 									controlsList="nodownload noplaybackrate"
 									playsInline
 									preload="metadata"
-									src={selected.previewUrl ?? selected.downloadUrl}
+									src={video.url ?? undefined}
+									onError={video.renew}
 									aria-label={`${selected.aspectRatio} exported video`}
 								/>
 							</Box>
@@ -736,67 +722,22 @@ export function ExportDeliveryClient({
 						</Grid>
 					</Section>
 
-					<Section
-						title="Edit in your own editor"
-						info="Cuts the original video at the clip's current edit. Put the video beside the timeline before opening it. Scenes and overlays aren't included; the ZIP has the captions as SRT."
-					>
-						<Grid templateColumns="1fr 1fr" gap="2">
-							{[...TIMELINE_DOWNLOADS, { format: "source", label: "Original video", hint: "Source cut" } as const].map(
-								({ format, label, hint }) => {
-									const icon = timelineIcon(timelineTarget === format, format);
-									return timelineLocked && timelineUpgrade ? (
-										<LockedButton key={format} {...TILE_PROPS} prompt={timelineUpgrade}>
-											<TileBody icon={icon} label={label} hint={hint} />
-										</LockedButton>
-									) : (
-										<Tile
-											key={format}
-											icon={icon}
-											label={label}
-											hint={hint}
-											disabled={timelineTarget !== null || timelineLocked}
-											onClick={() => void downloadTimeline(format)}
-										/>
-									);
-								},
-							)}
-						</Grid>
-						<PlanLimitNotice message={timelineRequirement} upgrade={timelineUpgrade} />
-						{timelineNote ? (
-							<Text fontSize="12px" color="fg.muted" role="status" mt="2">
-								{timelineNote}
-							</Text>
-						) : null}
-						{timelineError ? <ErrorLine>{timelineError}</ErrorLine> : null}
-					</Section>
+					{canPrepare || data.editorPackages.length > 0 ? (
+						<EditorPackageSection
+							variant={selected}
+							packages={data.editorPackages}
+							canPrepare={canPrepare}
+							requirement={editorPackageRequirement}
+							upgrade={editorPackageUpgrade}
+							onPrepare={prepareEditorPackage}
+							onDownload={downloadEditorPackage}
+							onStale={refresh}
+						/>
+					) : null}
 				</Stack>
 			</Flex>
 		</Flex>
 	);
-}
-
-/** The whole percent to show while the export renders, moving between the renderer's reports. */
-function useExportPercent(reported: number, active: boolean): number {
-	const progress = useRef<ExportProgress | null>(null);
-	const [shown, setShown] = useState<number | null>(null);
-	useEffect(() => {
-		if (!active) {
-			progress.current = null;
-			setShown(null);
-			return;
-		}
-		const now = Date.now();
-		let current = progress.current ? reportExportProgress(progress.current, reported, now) : startExportProgress(reported, now);
-		const tick = () => {
-			current = tickExportProgress(current, Date.now());
-			progress.current = current;
-			setShown(Math.floor(current.shown));
-		};
-		tick();
-		const timer = setInterval(tick, DISPLAY_TICK_MS);
-		return () => clearInterval(timer);
-	}, [reported, active]);
-	return active ? (shown ?? reported) : reported;
 }
 
 /**
@@ -837,26 +778,6 @@ function useAmbientGlow(
 	}, [videoRef, canvasRef, src]);
 }
 
-function timelineIcon(busy: boolean, format: TimelineTarget) {
-	if (busy) return <Spinner size="xs" />;
-	if (format === "xmeml") return <EditorMark name="Premiere" light="premiere.svg" />;
-	// One FCPXML opens in both; Final Cut's icon isn't licensed for this, so Resolve's mark stands in.
-	if (format === "fcpxml") return <EditorMark name="DaVinci Resolve" light="davinci-resolve-light.svg" dark="davinci-resolve-dark.svg" />;
-	return format === "source" ? <Clapperboard size={16} /> : <Film size={16} />;
-}
-
-/** An editor's own icon (public/images/editors), with a dark-mode file when the mark is one colour. */
-function EditorMark({ name, light, dark }: { name: string; light: string; dark?: string }) {
-	return (
-		<Box boxSize="5" flexShrink={0} aria-hidden>
-			<Image src={`/images/editors/${light}`} alt={name} boxSize="full" objectFit="contain" _dark={dark ? { display: "none" } : undefined} />
-			{dark ? (
-				<Image src={`/images/editors/${dark}`} alt={name} boxSize="full" objectFit="contain" display="none" _dark={{ display: "block" }} />
-			) : null}
-		</Box>
-	);
-}
-
 /** A round status mark: the colour says the state before the words do. */
 function Mark({ tone, children }: { tone: "accent" | "warning" | "danger"; children: ReactNode }) {
 	return (
@@ -894,113 +815,3 @@ function Fact({ children }: { children: ReactNode }) {
 	);
 }
 
-/** A labelled group of actions, with its longer explanation behind an ⓘ. */
-function Section({ title, info, children }: { title: string; info?: string; children: ReactNode }) {
-	return (
-		<Box>
-			<Flex align="center" gap="1.5" mb="2.5">
-				<Text textStyle="eyebrow" color="fg.muted">
-					{title}
-				</Text>
-				{info ? (
-					<InfoTip label={info}>
-						<Flex
-							as="button"
-							aria-label={info}
-							boxSize="5"
-							align="center"
-							justify="center"
-							borderRadius="full"
-							color="fg.subtle"
-							cursor="help"
-							_hover={{ color: "fg" }}
-							_focusVisible={{ outline: "2px solid", outlineColor: "accent.solid" }}
-						>
-							<Info size={13} aria-hidden />
-						</Flex>
-					</InfoTip>
-				) : null}
-			</Flex>
-			{children}
-		</Box>
-	);
-}
-
-function InfoTip({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<Tooltip.Root openDelay={150} closeDelay={0} positioning={{ placement: "top" }}>
-			<Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
-			<Portal>
-				<Tooltip.Positioner>
-					<Tooltip.Content bg="bg.muted" color="fg" borderRadius="l2" boxShadow="none" px="3" py="2" fontSize="12px" maxW="280px">
-						{label}
-					</Tooltip.Content>
-				</Tooltip.Positioner>
-			</Portal>
-		</Tooltip.Root>
-	);
-}
-
-/** Action tiles share one shape: a soft card with an icon, a label and a
- *  hint; a locked tile's upgrade gem lands at the end of the row. */
-const TILE_PROPS = {
-	variant: "subtle",
-	h: "auto",
-	minH: "14",
-	px: "3",
-	py: "2.5",
-	borderRadius: "l2",
-	justifyContent: "flex-start",
-	gap: "2.5",
-	whiteSpace: "normal",
-	textAlign: "start",
-} as const;
-
-function TileBody({ icon, label, hint }: { icon: ReactNode; label: string; hint: string }) {
-	return (
-		<>
-			<Flex color="fg.muted" flexShrink={0} align="center">
-				{icon}
-			</Flex>
-			<Box flex="1" minW="0">
-				<Text fontSize="13px" fontWeight="500" color="fg" lineHeight="1.3">
-					{label}
-				</Text>
-				<Text fontSize="11px" color="fg.subtle" fontWeight="400" lineHeight="1.3">
-					{hint}
-				</Text>
-			</Box>
-		</>
-	);
-}
-
-function Tile({
-	icon,
-	label,
-	hint,
-	disabled,
-	onClick,
-}: {
-	icon: ReactNode;
-	label: string;
-	hint: string;
-	disabled?: boolean;
-	onClick: () => void;
-}) {
-	return (
-		<Button {...TILE_PROPS} disabled={disabled} onClick={onClick}>
-			<TileBody icon={icon} label={label} hint={hint} />
-		</Button>
-	);
-}
-
-function ErrorLine({ children }: { children: ReactNode }) {
-	return (
-		<Flex mt="2" gap="2" color="danger.fg" role="alert">
-			<Box flexShrink={0} mt="0.5">
-				<AlertTriangle size={14} />
-			</Box>
-			<Text fontSize="12px">{children}</Text>
-		</Flex>
-	);
-}

@@ -3,9 +3,9 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { brandProfileService } from "@narriflow/services/brand-profile.service";
-import { clipExportService } from "@narriflow/services/clip-export.service";
-import { clipTimelineService } from "@narriflow/services/clip-timeline.service";
+import { ClipExportError, clipExportService } from "@narriflow/services/clip-export.service";
 import { ExpectedDomainFailureError } from "@narriflow/services/expected-domain-failure";
+import * as integrationCommands from "@narriflow/services/integration-commands";
 import { operationStatusService } from "@narriflow/services/operation-status-runtime";
 import { projectService } from "@narriflow/services/project.service";
 import { reviewService } from "@narriflow/services/review.service";
@@ -166,21 +166,37 @@ describe("export delivery", () => {
   }));
 });
 
-describe("editor timelines", () => {
-  test("return the timeline text with a source grant only to a credential that may download", bindServiceTestEnvironment(async () => {
-    const timeline = { projectId: PROJECT, clipId: CLIP, editorRevision: 2, format: "xmeml",
-      timeline: { fileName: "hook-v2.xml", content: '<xmeml version="5"/>' }, subtitles: { format: "srt", fileName: "hook-v2.srt", content: "" },
-      source: { fileName: "talk-source.mp4", sizeBytes: 10, downloadUrl: "https://storage.test/source?X-Amz-Signature=fresh", expiresAt: "2026-10-24T00:15:00.000Z" } };
-    const exported = track(spyOn(clipTimelineService, "export").mockResolvedValue(timeline as never));
-    const client = await connect(oauth(["exports:read"]));
-    const result = await client.callTool({ name: "narriflow_get_clip_timeline", arguments: { workspaceId: WORKSPACE, projectId: PROJECT, clipId: CLIP, format: "xmeml" } });
-    expect(data(result)).toEqual(timeline);
-    expect(exported).toHaveBeenCalledWith(actor, PROJECT, CLIP, "xmeml", { credentialKind: "oauth" });
+describe("editor packages", () => {
+  const preparing = { id: KEY, variantId: VARIANT, aspectRatio: "9:16" as const, status: "preparing" as const, progress: 40, sizeBytes: null, expiresAt: null, failure: null };
+  const create = (client: Client, args: Record<string, unknown> = {}) => client.callTool({ name: "narriflow_create_editor_package", arguments: { workspaceId: WORKSPACE, exportId: EXPORT, ...args } });
+  const read = (client: Client) => client.callTool({ name: "narriflow_get_editor_package", arguments: { workspaceId: WORKSPACE, exportId: EXPORT } });
 
-    const refused = await (await connect(oauth(["projects:read"]))).callTool({ name: "narriflow_get_clip_timeline", arguments: { workspaceId: WORKSPACE, projectId: PROJECT, clipId: CLIP, format: "edl" } });
-    expect(data(refused)).toMatchObject({ error: "scope_required" });
-    const unknown = await client.callTool({ name: "narriflow_get_clip_timeline", arguments: { workspaceId: WORKSPACE, projectId: PROJECT, clipId: CLIP, format: "aaf" } });
-    expect(unknown.isError).toBe(true);
+  test("creating is a write that points at its own status tool", bindServiceTestEnvironment(async () => {
+    track(spyOn(integrationCommands, "locateExport").mockResolvedValue({ projectId: PROJECT, clipId: CLIP, exportId: EXPORT }));
+    const start = track(spyOn(clipExportService, "createEditorPackage").mockResolvedValue(preparing));
+    const client = await connect(oauth(["exports:write"]));
+    expect(data(await create(client, { variantId: VARIANT }))).toEqual({ package: preparing, statusTool: "narriflow_get_editor_package" });
+    expect(start).toHaveBeenCalledWith(actor, { projectId: PROJECT, clipId: CLIP, exportId: EXPORT, variantId: VARIANT });
+    // The server tells clients to send a key with every mutation, so one is accepted.
+    expect((await create(client, { clientIdempotencyKey: KEY })).isError).not.toBe(true);
+    start.mockRejectedValue(new ClipExportError("editor_package_source_not_ready", "Not ready"));
+    expect(data(await create(client))).toMatchObject({ error: "editor_package_source_not_ready", kind: "conflict", retryGuidance: "refresh_state" });
+    expect(data(await create(await connect(oauth(["exports:read"]))))).toMatchObject({ error: "scope_required" });
+  }));
+
+  test("reading gives a link once ready, and an expired package is a typed refusal", bindServiceTestEnvironment(async () => {
+    const download = { downloadUrl: "https://storage.test/package?X-Amz-Signature=fresh", fileName: "hook-editor-package.zip", linkExpiresAt: "2026-12-23T11:00:00.000Z", packageExpiresAt: "2026-12-24T10:00:00.000Z" };
+    const ready = { ...preparing, status: "ready" as const, progress: null, sizeBytes: 10, expiresAt: download.packageExpiresAt };
+    const packages = track(spyOn(clipExportService, "getEditorPackages").mockResolvedValue([preparing]));
+    const issue = track(spyOn(clipExportService, "issueEditorPackageGrant").mockResolvedValue(download));
+    const client = await connect(oauth(["exports:read"]));
+    expect(data(await read(client))).toEqual({ exportId: EXPORT, packages: [{ ...preparing, download: null }] });
+    expect(issue).not.toHaveBeenCalled();
+    packages.mockResolvedValue([ready]);
+    expect(data(await read(client))).toEqual({ exportId: EXPORT, packages: [{ ...ready, download }] });
+    expect(issue).toHaveBeenCalledWith(actor, EXPORT, VARIANT, { credentialKind: "oauth" });
+    packages.mockResolvedValue([]);
+    expect(data(await read(client))).toMatchObject({ error: "editor_package_expired", kind: "missing" });
   }));
 });
 

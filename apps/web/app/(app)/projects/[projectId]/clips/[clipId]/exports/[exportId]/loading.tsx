@@ -1,11 +1,11 @@
 import { Box, Flex, Grid, Stack, Text } from "@chakra-ui/react";
 import { Bone } from "@narriflow/ui/components/page-loading";
 
-/** The side panel's action groups and how many tiles each holds. */
+/** The side panel's action groups and how many tiles each holds; a single tile takes the whole row. */
 const SECTIONS = [
   ["Share", 2],
   ["Subtitles", 2],
-  ["Edit in your own editor", 4],
+  ["Edit in your own editor", 1],
 ] as const;
 
 /**
@@ -76,7 +76,7 @@ export default function ExportDeliveryLoading() {
               <Text textStyle="eyebrow" color="fg.muted" mb="2.5">
                 {title}
               </Text>
-              <Grid templateColumns="1fr 1fr" gap="2">
+              <Grid templateColumns={tiles === 1 ? "1fr" : "1fr 1fr"} gap="2">
                 {Array.from({ length: tiles }, (_, index) => (
                   <Bone key={index} h="14" borderRadius="l2" />
                 ))}

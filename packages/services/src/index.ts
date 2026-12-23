@@ -561,7 +561,6 @@ export { prismaMcpTaskPersistence, pruneExpiredMcpTasks, getMcpTaskPersistence, 
 export { createOperationStatusReader, decodeOperationId, encodeOperationId, deriveGenerationStatus, deriveExportStatus, deriveIntakePhase, type OperationKind, type OperationState, type OperationStatus, type OperationItem, type TrustedOperationStatus } from "./operation-status";
 export { operationStatusService } from "./operation-status-runtime";
 export { clipExportSubtitleFiles, type ClipExportSubtitleFile } from "./clip-export-subtitles";
-export { clipTimelineService } from "./clip-timeline.service";
 export { IntegrationAdmission, IntegrationAdmissionError, INTEGRATION_COMMANDS, INTEGRATION_SURFACE_FEATURES, INTEGRATION_ACCESS_MESSAGES, operationReadScope, operationWriteScope, type IntegrationCommand, type IntegrationPrincipal, type IntegrationSurface } from "./integration-admission";
 export { assertInlineFinishing, integrationKeyUuid, integrationUploadSessionKey, integrationUploadSessions, locateClip, locateExport, redeliverCallbacks, submitVideo, createCaptionedVideo, captionedVideoSettings, captionedVideoGenerationContext, generateClips, createClipExport, listEvents, projectView, clipView, exportView, proposeSocialPost, requireQueueDeliveryScope, socialAccountsView, recipeView, recipesView, type CommandCredential, type OperationRef, type IntegrationUploadSessions } from "./integration-commands";
 export { recipeService, RecipeService, RecipeError, type RecipeFailureCode, type RecipeUse, type ResolvedRecipe } from "./recipe.service";

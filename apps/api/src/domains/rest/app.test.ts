@@ -4,11 +4,11 @@ import { createDatabaseTestContext } from "@narriflow/db/testing";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Validator } from "@seriousme/openapi-schema-validator";
 import { callbackEventId } from "@narriflow/services/completion-callback";
-import { clipExportService } from "@narriflow/services/clip-export.service";
+import { ClipExportError, clipExportService } from "@narriflow/services/clip-export.service";
 import { clipService } from "@narriflow/services/clip.service";
-import { clipTimelineService } from "@narriflow/services/clip-timeline.service";
 import { encodeOperationId } from "@narriflow/services/operation-status";
 import { ExpectedDomainFailureError } from "@narriflow/services/expected-domain-failure";
+import { requirePlanFeature } from "@narriflow/services/plan-features";
 import { integrationUploadSessionKey } from "@narriflow/services/integration-commands";
 import { operationStatusService } from "@narriflow/services/operation-status-runtime";
 import { projectService } from "@narriflow/services/project.service";
@@ -538,65 +538,98 @@ describe("REST v1 uploads", () => {
   }));
 });
 
-describe("REST v1 clip timelines", () => {
+describe("REST v1 editor packages", () => {
   const CLIP_ID = "00000000-0000-4000-8000-000000000008";
-  const timeline = { projectId: PROJECT_ID, clipId: CLIP_ID, editorRevision: 3, format: "edl", timeline: { fileName: "Big-Idea-v3.edl", content: "TITLE: Big Idea\n" },
-    subtitles: { format: "srt", fileName: "Big-Idea-v3.srt", content: "" },
-    source: { fileName: "Talk-source.mp4", sizeBytes: 1234, downloadUrl: "https://files.example/source?signature=x", expiresAt: "2026-10-24T12:15:00.000Z" } };
+  const VARIANT_ID = "00000000-0000-4000-8000-000000000009";
+  const OTHER_VARIANT_ID = "00000000-0000-4000-8000-00000000000a";
+  const path = `/exports/${EXPORT_ID}/editor-package`;
+  const preparing = { id: JOB_ID, variantId: VARIANT_ID, aspectRatio: "9:16", status: "preparing", progress: 40, sizeBytes: null, expiresAt: null, failure: null };
+  const ready = { ...preparing, id: SESSION_ID, variantId: OTHER_VARIANT_ID, aspectRatio: "1:1", status: "ready", progress: null, sizeBytes: 5000, expiresAt: "2026-12-24T10:00:00.000Z" };
+  const grant = { downloadUrl: "https://files.example/package.zip?signature=x", fileName: "big-idea-editor-package.zip", linkExpiresAt: "2026-12-23T11:00:00.000Z", packageExpiresAt: "2026-12-24T10:00:00.000Z" };
   const globals = createDatabaseTestContext();
   const previous = { prisma: globals.client, database: process.env.DATABASE_URL };
   afterEach(bindServiceTestEnvironment(globals.bind(() => {
     globals.client = previous.prisma;
     if (previous.database === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = previous.database;
   })));
-  function knownClip() {
+  function exportRow(row: { projectId: string; clipId: string } | null) {
     process.env.DATABASE_URL ??= "postgresql://unused.test/db";
-    globals.client = { clip: { findFirst: async () => ({ projectId: PROJECT_ID }) } };
+    globals.client = { clipExport: { findFirst: async () => row } };
   }
+  const create = (call: ReturnType<typeof harness>["call"], json: unknown = {}) => call(path, { method: "POST", json });
 
-  test("returns the timeline for the key's clip in the requested format with a source grant", bindServiceTestEnvironment(globals.bind(async () => {
-    knownClip();
-    const exported = spy(clipTimelineService, "export").mockResolvedValue(timeline as never);
-    const response = await harness({ scopes: ["exports:read"] }).call(`/clips/${CLIP_ID}/timeline?format=edl`);
+  test("POST prepares the package of the key's export and needs no idempotency key", bindServiceTestEnvironment(globals.bind(async () => {
+    exportRow({ projectId: PROJECT_ID, clipId: CLIP_ID });
+    const start = spy(clipExportService, "createEditorPackage").mockResolvedValue(preparing as never);
+    const { call, requireActor } = harness({ scopes: ["exports:write"] });
+    const response = await create(call, { variantId: VARIANT_ID });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ package: preparing });
+    expect(requireActor).toHaveBeenCalledWith(USER_ID, WORKSPACE_ID, "processing.consume");
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID }), { projectId: PROJECT_ID, clipId: CLIP_ID, exportId: EXPORT_ID, variantId: VARIANT_ID });
+  })));
+
+  test("POST refuses a missing scope, a malformed format, a lower plan, a rendering export and a limiter outage", bindServiceTestEnvironment(globals.bind(async () => {
+    exportRow({ projectId: PROJECT_ID, clipId: CLIP_ID });
+    const start = spy(clipExportService, "createEditorPackage").mockResolvedValue(preparing as never);
+    expect((await create(harness({ scopes: ["exports:read"] }).call)).status).toBe(403);
+    expect((await create(harness().call, { variantId: "nope" })).status).toBe(400);
+    const paused = await create(harness({ limiter: { allowed: true, availability: "unavailable", remaining: 300, limit: 300 } }).call);
+    expect(paused.status).toBe(503);
+    expect(await paused.json()).toMatchObject({ error: "mutations_unavailable" });
+    expect(start).not.toHaveBeenCalled();
+    start.mockImplementation(async () => { requirePlanFeature("creator", "export.timelines"); });
+    const plan = await create(harness().call);
+    expect(plan.status).toBe(402);
+    expect(await plan.json()).toMatchObject({ error: "plan_feature_required", details: { feature: "export.timelines", requiredTier: "pro" } });
+    start.mockRejectedValue(new ClipExportError("editor_package_source_not_ready", "Not ready"));
+    const rendering = await create(harness().call);
+    expect(rendering.status).toBe(409);
+    expect(await rendering.json()).toMatchObject({ error: "editor_package_source_not_ready" });
+  })));
+
+  test("an export outside the key's workspace is not found", bindServiceTestEnvironment(globals.bind(async () => {
+    exportRow(null);
+    const start = spy(clipExportService, "createEditorPackage");
+    const refused = await create(harness().call);
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toMatchObject({ error: "clip_export_not_found" });
+    expect(start).not.toHaveBeenCalled();
+    spy(clipExportService, "getEditorPackages").mockRejectedValue(new ClipExportError("export_not_found", "Export not found"));
+    const read = await harness().call(path);
+    expect(read.status).toBe(404);
+    expect(await read.json()).toMatchObject({ error: "export_not_found" });
+  })));
+
+  test("GET returns every format's package, with a link only for a ready one", bindServiceTestEnvironment(async () => {
+    spy(clipExportService, "getEditorPackages").mockResolvedValue([preparing, ready] as never);
+    const issue = spy(clipExportService, "issueEditorPackageGrant").mockResolvedValue(grant as never);
+    const { call, requireActor } = harness({ scopes: ["exports:read"] });
+    const response = await call(path);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(timeline);
-    expect(exported).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID }), PROJECT_ID, CLIP_ID, "edl", { credentialKind: "api_key" });
-  })));
+    expect(await response.json()).toEqual({ exportId: EXPORT_ID, packages: [{ ...preparing, download: null }, { ...ready, download: grant }] });
+    expect(requireActor).toHaveBeenCalledWith(USER_ID, WORKSPACE_ID, "content.download");
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID }), EXPORT_ID, OTHER_VARIANT_ID, { credentialKind: "api_key" });
+    const one = await call(`${path}?variantId=${VARIANT_ID}`);
+    expect(await one.json()).toEqual({ exportId: EXPORT_ID, packages: [{ ...preparing, download: null }] });
+  }));
 
-  test("needs the exports:read scope, a Workspace download role, and a known format", bindServiceTestEnvironment(globals.bind(async () => {
-    knownClip();
-    const exported = spy(clipTimelineService, "export").mockResolvedValue(timeline as never);
-    expect((await harness({ scopes: ["projects:read"] }).call(`/clips/${CLIP_ID}/timeline?format=edl`)).status).toBe(403);
-    const download = harness({ scopes: ["exports:read"] });
-    expect((await download.call(`/clips/${CLIP_ID}/timeline?format=edl`)).status).toBe(200);
-    expect(download.requireActor).toHaveBeenCalledWith(USER_ID, WORKSPACE_ID, "content.download");
-    for (const query of ["", "?format=aaf", "?format=XMEML"]) {
-      const response = await harness().call(`/clips/${CLIP_ID}/timeline${query}`);
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: "invalid_request" });
-    }
-    expect(exported).toHaveBeenCalledTimes(1);
-  })));
+  test("an expired or never-made package is a 404", bindServiceTestEnvironment(async () => {
+    const read = spy(clipExportService, "getEditorPackages").mockResolvedValue([] as never);
+    const { call } = harness();
+    const none = await call(path);
+    expect(none.status).toBe(404);
+    expect(await none.json()).toMatchObject({ error: "editor_package_expired" });
+    read.mockResolvedValue([preparing] as never);
+    expect((await call(`${path}?variantId=${OTHER_VARIANT_ID}`)).status).toBe(404);
+  }));
 
-  test("a timeline that cannot be cut is a 422 with its typed code, not a 500", bindServiceTestEnvironment(globals.bind(async () => {
-    knownClip();
-    for (const code of ["timeline_empty", "timeline_source_rate_unsupported", "timeline_source_unmeasured", "timeline_video_required"]) {
-      spy(clipTimelineService, "export").mockRejectedValue(new ExpectedDomainFailureError({ code, kind: "unprocessable", message: "Cannot cut a timeline" }));
-      const response = await harness().call(`/clips/${CLIP_ID}/timeline?format=edl`);
-      expect(response.status).toBe(422);
-      expect(await response.json()).toMatchObject({ error: code, message: "Cannot cut a timeline" });
-    }
-  })));
-
-  test("a clip outside the key's workspace is not found", bindServiceTestEnvironment(globals.bind(async () => {
-    process.env.DATABASE_URL ??= "postgresql://unused.test/db";
-    globals.client = { clip: { findFirst: async () => null } };
-    const exported = spy(clipTimelineService, "export");
-    const response = await harness().call(`/clips/${CLIP_ID}/timeline?format=fcpxml`);
+  test("the old clip timeline endpoint is gone", bindServiceTestEnvironment(async () => {
+    const response = await harness().call(`/clips/${CLIP_ID}/timeline?format=xmeml`);
     expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ error: "clip_not_found" });
-    expect(exported).not.toHaveBeenCalled();
-  })));
+    expect(await response.json()).toMatchObject({ error: "route_not_found" });
+  }));
 });
 
 describe("REST v1 clips", () => {

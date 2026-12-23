@@ -128,10 +128,11 @@ export function formatTransferRate(bytesPerSecond: number): string {
   return `${Math.round(safeRate / 1024)} KiB/s`;
 }
 
-/** Formats a file size as `340 KB` or `12.4 MB`; null when there is no size to show. */
+/** Formats a file size as `340 KB`, `12.4 MB` or `2.4 GB`; null when there is no size to show. */
 export function formatFileSize(bytes: number | null): string | null {
   if (bytes === null || !Number.isFinite(bytes) || bytes <= 0) return null;
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
 }
 
@@ -144,4 +145,18 @@ const UTC_DATE_TIME_FORMAT = new Intl.DateTimeFormat("en-US", {
 /** Formats an instant as `Nov 4, 2026, 2:32 PM UTC`; one fixed zone keeps server and client renders identical. */
 export function formatUtcDateTime(iso: string): string {
   return `${UTC_DATE_TIME_FORMAT.format(new Date(iso))} UTC`;
+}
+
+const CLOCK_FORMAT = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+const DAY_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+/** Formats a coming instant in the viewer's own time as `today, 3:40 PM`, `tomorrow, 3:40 PM` or `Dec 25, 3:40 PM`. Browser only. */
+export function formatComingTime(value: Date | string | number, now: number): string {
+  const date = toDate(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const today = new Date(now);
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const day =
+    date.toDateString() === today.toDateString() ? "today" : date.toDateString() === tomorrow.toDateString() ? "tomorrow" : DAY_FORMAT.format(date);
+  return `${day}, ${CLOCK_FORMAT.format(date)}`;
 }

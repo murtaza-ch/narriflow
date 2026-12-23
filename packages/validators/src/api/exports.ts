@@ -2,11 +2,12 @@ import { z } from "zod";
 import { createClipExportSchema } from "../clip-export";
 import { clipAspectRatioDbSchema, clipRenderStatusSchema } from "../clip";
 import type { ClipExportSnapshot, ClipExportStatus } from "../clip-export";
+import type { EditorPackageView } from "../editor-package";
 
 // Shared request and response shapes of the exports routes.
 export { createExportBundleSchema, type CreateExportBundleInput } from "../campaign-operation";
 export { createClipExportSchema, createClipShareLinkSchema } from "../clip-export";
-export { timelineFormatSchema, type TimelineFormat } from "../timeline-export";
+export { createEditorPackageRequestSchema, type EditorPackageDownload, type EditorPackageView } from "../editor-package";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 
@@ -68,8 +69,8 @@ export interface WorkspaceExportProjects {
   projects: Array<{ id: string; title: string }>;
 }
 
-/** `GET /api/projects/:id/clips/:clipId/exports/:exportId`: the export plus the Project's workflow cursor. */
-export type ClipExportDetail = ClipExportSnapshot & { lastSeq: number };
+/** `GET /api/projects/:id/clips/:clipId/exports/:exportId`: the export, its live Editor Packages and the Project's workflow cursor. */
+export type ClipExportDetail = ClipExportSnapshot & { editorPackages: EditorPackageView[]; lastSeq: number };
 
 /** A Download Grant for one export file: navigate to `downloadUrl`; it expires at `expiresAt`. */
 export interface ExportDownloadGrant {

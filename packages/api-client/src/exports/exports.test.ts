@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/query-core";
 import { scopedKey } from "../core";
 import { errorResponse, fakeFetch, jsonResponse, USER, WORKSPACE_A } from "../core/test-helpers";
-import { EXPORT_ATTACHMENT_MAX_BYTES, createExportsClient, exportCommands, exportQueries, fetchSubtitleFile, fetchTimelineArchive, invalidateAfterExportChange, rendersActive } from "./index";
+import { EXPORT_ATTACHMENT_MAX_BYTES, createExportsClient, exportCommands, exportQueries, fetchSubtitleFile, invalidateAfterExportChange, rendersActive } from "./index";
 
 const PROJECT = "40000000-0000-4000-8000-000000000001";
 const CLIP = "40000000-0000-4000-8000-000000000002";
@@ -79,6 +79,29 @@ describe("download grants", () => {
   });
 });
 
+describe("editor packages", () => {
+  const path = `${BASE}/projects/${PROJECT}/clips/${CLIP}/exports/${EXPORT}/editor-package`;
+
+  test("creating posts the asked format and unwraps the package", async () => {
+    const view = { id: PROJECT, variantId: VARIANT, aspectRatio: "9:16", status: "preparing", progress: 0, sizeBytes: null, expiresAt: null, failure: null };
+    const { client, calls } = clientWith(() => jsonResponse({ package: view }, { status: 202 }));
+    expect(await exportCommands.createEditorPackage(client, PROJECT, CLIP, EXPORT, VARIANT)).toEqual(view as never);
+    expect(calls[0]?.url).toBe(path);
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ variantId: VARIANT });
+    await exportCommands.createEditorPackage(client, PROJECT, CLIP, EXPORT);
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({});
+  });
+
+  test("a download is a fresh grant from a POST", async () => {
+    const grant = { downloadUrl: "https://files.example/p.zip?sig=3", fileName: "clip-editor-package.zip", linkExpiresAt: "2026-12-23T11:00:00.000Z", packageExpiresAt: "2026-12-24T10:00:00.000Z" };
+    const { client, calls } = clientWith(() => jsonResponse(grant));
+    expect(await exportCommands.editorPackageDownload(client, PROJECT, CLIP, EXPORT, VARIANT)).toEqual(grant);
+    expect(calls[0]?.url).toBe(`${path}/download`);
+    expect(calls[0]?.init.method).toBe("POST");
+  });
+});
+
 describe("commands", () => {
   test("a Workspace retry posts to the Workspace route", async () => {
     const { client, calls } = clientWith(() => jsonResponse({ id: EXPORT }, { status: 202 }));
@@ -113,28 +136,6 @@ describe("commands", () => {
 });
 
 describe("attachments", () => {
-  test("a timeline ZIP keeps its type, file name and editor revision", async () => {
-    const { client, calls } = clientWith(
-      () =>
-        new Response(new Uint8Array([80, 75, 3, 4]), {
-          headers: {
-            "Content-Type": "application/zip",
-            "Content-Disposition": 'attachment; filename="clip-fcpxml.zip"',
-            "X-Editor-Revision": "7",
-          },
-        }),
-    );
-    const archive = await fetchTimelineArchive(client, PROJECT, CLIP, "fcpxml");
-    expect(calls[0]?.url).toBe(`${BASE}/projects/${PROJECT}/clips/${CLIP}/timeline/fcpxml`);
-    expect(archive).toMatchObject({ contentType: "application/zip", fileName: "clip-fcpxml.zip", editorRevision: 7 });
-    expect(archive.blob.size).toBe(4);
-  });
-
-  test("a missing revision header is null, not zero", async () => {
-    const { client } = clientWith(() => new Response("zip", { headers: { "Content-Type": "application/zip" } }));
-    expect((await fetchTimelineArchive(client, PROJECT, CLIP, "fcpxml")).editorRevision).toBeNull();
-  });
-
   test("subtitles keep their text, type and name", async () => {
     const { client, calls } = clientWith(
       () =>
@@ -150,7 +151,7 @@ describe("attachments", () => {
 
   test("a refusal throws its typed error instead of becoming a file", async () => {
     const { client } = clientWith(() => errorResponse(402, "plan_feature_required"));
-    await expect(fetchTimelineArchive(client, PROJECT, CLIP, "fcpxml")).rejects.toMatchObject({ code: "plan_feature_required", status: 402 });
+    await expect(fetchSubtitleFile(client, PROJECT, CLIP, EXPORT, "srt")).rejects.toMatchObject({ code: "plan_feature_required", status: 402 });
   });
 
   test("an oversized body is refused, so media is never inflated into memory", async () => {
@@ -174,22 +175,22 @@ describe("attachments", () => {
         cancelled = true;
       },
     });
-    const { client } = clientWith(() => new Response(stream, { headers: { "Content-Disposition": 'attachment; filename="t.zip"' } }));
-    await expect(fetchTimelineArchive(client, PROJECT, CLIP, "fcpxml")).rejects.toBeInstanceOf(RangeError);
+    const { client } = clientWith(() => new Response(stream, { headers: { "Content-Disposition": 'attachment; filename="t.srt"' } }));
+    await expect(fetchSubtitleFile(client, PROJECT, CLIP, EXPORT, "srt")).rejects.toBeInstanceOf(RangeError);
     expect(cancelled).toBe(true);
     expect(pulled).toBeLessThan(EXPORT_ATTACHMENT_MAX_BYTES / chunk.byteLength + 4);
   });
 
-  test("a body within the bound keeps its type, name and revision", async () => {
+  test("a body within the bound keeps its type and name", async () => {
     const { client } = clientWith(
       () =>
         new Response(new Blob(["a", "b"]).stream(), {
-          headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="t.zip"', "X-Editor-Revision": "7" },
+          headers: { "Content-Type": "text/vtt", "Content-Disposition": 'attachment; filename="t.vtt"' },
         }),
     );
-    const archive = await fetchTimelineArchive(client, PROJECT, CLIP, "fcpxml");
-    expect(archive).toMatchObject({ fileName: "t.zip", contentType: "application/zip", editorRevision: 7 });
-    expect(await archive.blob.text()).toBe("ab");
-    expect(archive.blob.type).toBe("application/zip");
+    const file = await fetchSubtitleFile(client, PROJECT, CLIP, EXPORT, "srt");
+    expect(file).toMatchObject({ fileName: "t.vtt", contentType: "text/vtt" });
+    expect(await file.blob.text()).toBe("ab");
+    expect(file.blob.type).toBe("text/vtt");
   });
 });

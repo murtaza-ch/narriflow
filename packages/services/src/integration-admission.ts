@@ -38,8 +38,9 @@ export const INTEGRATION_COMMANDS = {
   create_clip_export: { capability: "processing.consume", scope: "exports:write" },
   get_clip_export: { capability: "content.download", scope: "exports:read" },
   get_export_download: { capability: "content.download", scope: "exports:read" },
-  /** An editor timeline of the clip's current edit, with a Download Grant for the original source. */
-  get_clip_timeline: { capability: "content.download", scope: "exports:read" },
+  /** The clip as layers for a desktop editor, in one ZIP made from a finished export. */
+  create_editor_package: { capability: "processing.consume", scope: "exports:write" },
+  get_editor_package: { capability: "content.download", scope: "exports:read" },
   /** Reads use the scope of the work they describe; see `operationReadScope`. */
   get_operation: { capability: "content.view", scope: "projects:read" },
   /** Redelivery uses the scope of the original mutation; see `operationWriteScope`. */

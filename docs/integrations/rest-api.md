@@ -15,7 +15,8 @@ records the design.
   integration command.
 - `packages/services/src/integration-admission.ts` is the command table
   shared with MCP. `integration-commands.ts` holds the shared commands,
-  derived keys, and resource views.
+  derived keys, and resource views; `integration-editor-package.ts` holds the
+  two for editor packages.
 - `packages/services/src/operation-receipt.ts` is the Operation Receipt
   executor. `completion-callback.ts` and `completion-callback-runtime.ts`
   hold Completion Callbacks; the worker's `completion_callbacks` loop runs
@@ -26,7 +27,10 @@ records the design.
 - Only Workspace API keys (`nf_…`) authenticate. OAuth bearer tokens are
   out of scope for v1.
 - Requests that start work need `Idempotency-Key`. Upload grants,
-  finalize, and discard are keyed by the Upload Session ID instead.
+  finalize, and discard are keyed by the Upload Session ID instead, and
+  `POST /exports/{id}/editor-package` by the export format: a format has one
+  package, so a repeat returns it. No receipt is stored, because its answer
+  would still name a package that has since expired.
 - Rate limit: 300 requests a minute per key, in the `rest:<apiKeyId>`
   bucket. While Upstash is unavailable, reads and receipt replays proceed
   and new mutations return `503 mutations_unavailable`.

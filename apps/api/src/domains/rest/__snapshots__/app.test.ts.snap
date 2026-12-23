@@ -6,10 +6,10 @@ exports[`REST v1 OpenAPI document lists exactly the v1 endpoints 1`] = `
   "DELETE /webhooks/{id}",
   "GET /brand-profiles",
   "GET /clips/{id}",
-  "GET /clips/{id}/timeline",
   "GET /events",
   "GET /exports/{id}",
   "GET /exports/{id}/download",
+  "GET /exports/{id}/editor-package",
   "GET /library/search",
   "GET /operations/{id}",
   "GET /projects",
@@ -24,6 +24,7 @@ exports[`REST v1 OpenAPI document lists exactly the v1 endpoints 1`] = `
   "GET /workspace",
   "POST /captioned-videos",
   "POST /clips/{id}/exports",
+  "POST /exports/{id}/editor-package",
   "POST /operations/{id}/callback/redeliver",
   "POST /projects",
   "POST /projects/{id}/generations",
@@ -574,119 +575,6 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
         ],
         "type": "object",
       },
-      "ClipTimeline": {
-        "additionalProperties": false,
-        "properties": {
-          "clipId": {
-            "format": "uuid",
-            "type": "string",
-          },
-          "editorRevision": {
-            "minimum": 0,
-            "type": "integer",
-          },
-          "format": {
-            "enum": [
-              "xmeml",
-              "fcpxml",
-              "edl",
-            ],
-            "type": "string",
-          },
-          "projectId": {
-            "format": "uuid",
-            "type": "string",
-          },
-          "source": {
-            "additionalProperties": false,
-            "properties": {
-              "downloadUrl": {
-                "description": "Private Download Grant; do not share or store",
-                "format": "uri",
-                "maxLength": 8192,
-                "type": "string",
-              },
-              "expiresAt": {
-                "format": "date-time",
-                "type": "string",
-              },
-              "fileName": {
-                "description": "The name the timeline refers to; save the source file under it",
-                "maxLength": 200,
-                "type": "string",
-              },
-              "sizeBytes": {
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null",
-                ],
-              },
-            },
-            "required": [
-              "fileName",
-              "sizeBytes",
-              "downloadUrl",
-              "expiresAt",
-            ],
-            "type": "object",
-          },
-          "subtitles": {
-            "additionalProperties": false,
-            "properties": {
-              "content": {
-                "maxLength": 500000,
-                "type": "string",
-              },
-              "fileName": {
-                "maxLength": 200,
-                "type": "string",
-              },
-              "format": {
-                "enum": [
-                  "srt",
-                ],
-                "type": "string",
-              },
-            },
-            "required": [
-              "format",
-              "fileName",
-              "content",
-            ],
-            "type": "object",
-          },
-          "timeline": {
-            "additionalProperties": false,
-            "properties": {
-              "content": {
-                "description": "Timeline file text; save it beside the source file under fileName",
-                "maxLength": 2000000,
-                "type": "string",
-              },
-              "fileName": {
-                "maxLength": 200,
-                "type": "string",
-              },
-            },
-            "required": [
-              "fileName",
-              "content",
-            ],
-            "type": "object",
-          },
-        },
-        "required": [
-          "projectId",
-          "clipId",
-          "editorRevision",
-          "format",
-          "timeline",
-          "subtitles",
-          "source",
-        ],
-        "type": "object",
-      },
       "ClipsResult": {
         "additionalProperties": false,
         "properties": {
@@ -713,6 +601,16 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
           "nextCursor",
           "moreMoments",
         ],
+        "type": "object",
+      },
+      "CreateEditorPackageRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "variantId": {
+            "format": "uuid",
+            "type": "string",
+          },
+        },
         "type": "object",
       },
       "CreateExportRequest": {
@@ -786,6 +684,101 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
         "required": [
           "url",
           "types",
+        ],
+        "type": "object",
+      },
+      "CreatedEditorPackageResult": {
+        "additionalProperties": false,
+        "properties": {
+          "package": {
+            "additionalProperties": false,
+            "properties": {
+              "aspectRatio": {
+                "enum": [
+                  "9:16",
+                  "1:1",
+                  "16:9",
+                  "4:5",
+                ],
+                "type": "string",
+              },
+              "expiresAt": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null",
+                ],
+              },
+              "failure": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "message": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "code",
+                  "message",
+                ],
+                "type": [
+                  "object",
+                  "null",
+                ],
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string",
+              },
+              "progress": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": [
+                  "number",
+                  "null",
+                ],
+              },
+              "sizeBytes": {
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null",
+                ],
+              },
+              "status": {
+                "enum": [
+                  "preparing",
+                  "ready",
+                  "failed",
+                ],
+                "type": "string",
+              },
+              "variantId": {
+                "format": "uuid",
+                "type": "string",
+              },
+            },
+            "required": [
+              "id",
+              "variantId",
+              "aspectRatio",
+              "status",
+              "progress",
+              "sizeBytes",
+              "expiresAt",
+              "failure",
+            ],
+            "type": "object",
+          },
+        },
+        "required": [
+          "package",
         ],
         "type": "object",
       },
@@ -894,6 +887,145 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
         "required": [
           "webhookId",
           "deleted",
+        ],
+        "type": "object",
+      },
+      "EditorPackagesResult": {
+        "additionalProperties": false,
+        "properties": {
+          "exportId": {
+            "format": "uuid",
+            "type": "string",
+          },
+          "packages": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "aspectRatio": {
+                  "enum": [
+                    "9:16",
+                    "1:1",
+                    "16:9",
+                    "4:5",
+                  ],
+                  "type": "string",
+                },
+                "download": {
+                  "additionalProperties": false,
+                  "description": "A private link once the package is ready, else null; do not share or store",
+                  "properties": {
+                    "downloadUrl": {
+                      "format": "uri",
+                      "type": "string",
+                    },
+                    "fileName": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                    "linkExpiresAt": {
+                      "format": "date-time",
+                      "type": "string",
+                    },
+                    "packageExpiresAt": {
+                      "format": "date-time",
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "downloadUrl",
+                    "fileName",
+                    "linkExpiresAt",
+                    "packageExpiresAt",
+                  ],
+                  "type": [
+                    "object",
+                    "null",
+                  ],
+                },
+                "expiresAt": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null",
+                  ],
+                },
+                "failure": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "maxLength": 100,
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                    "message": {
+                      "maxLength": 1000,
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                  ],
+                  "type": [
+                    "object",
+                    "null",
+                  ],
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string",
+                },
+                "progress": {
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null",
+                  ],
+                },
+                "sizeBytes": {
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null",
+                  ],
+                },
+                "status": {
+                  "enum": [
+                    "preparing",
+                    "ready",
+                    "failed",
+                  ],
+                  "type": "string",
+                },
+                "variantId": {
+                  "format": "uuid",
+                  "type": "string",
+                },
+              },
+              "required": [
+                "id",
+                "variantId",
+                "aspectRatio",
+                "status",
+                "progress",
+                "sizeBytes",
+                "expiresAt",
+                "failure",
+                "download",
+              ],
+              "type": "object",
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array",
+          },
+        },
+        "required": [
+          "exportId",
+          "packages",
         ],
         "type": "object",
       },
@@ -5033,150 +5165,6 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
         ],
       },
     },
-    "/api/v1/clips/{id}/timeline": {
-      "get": {
-        "description": "The clip's current edit as a timeline that cuts the original source at the clip's kept ranges, for Premiere Pro (xmeml), Final Cut Pro and DaVinci Resolve (fcpxml), or any editor (edl). Includes the clip's captions as SRT and a private Download Grant (valid 15 minutes) for the original source. Save the source under source.fileName beside the timeline file. Scenes, overlays, and burned-in captions are not timeline layers.",
-        "parameters": [
-          {
-            "description": "Resource ID",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "description": "Resource ID",
-              "format": "uuid",
-              "type": "string",
-            },
-          },
-          {
-            "description": "xmeml for Premiere Pro, fcpxml for Final Cut Pro and DaVinci Resolve, edl for any editor",
-            "in": "query",
-            "name": "format",
-            "required": true,
-            "schema": {
-              "description": "xmeml for Premiere Pro, fcpxml for Final Cut Pro and DaVinci Resolve, edl for any editor",
-              "enum": [
-                "xmeml",
-                "fcpxml",
-                "edl",
-              ],
-              "type": "string",
-            },
-          },
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClipTimeline",
-                },
-              },
-            },
-            "description": "Timeline, SRT, and a Download Grant for the source",
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Invalid request",
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Missing or invalid API key",
-          },
-          "402": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Plan or billing refusal. \`plan_feature_required\` and \`plan_limit_reached\` name the feature or limit, the current tier, and the required tier in \`details\`; \`credits_exhausted\` reports the month's credits; \`integration_access_unavailable\` means the Workspace isn't active",
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Scope, role, or Workspace boundary refusal",
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Not found",
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Conflict, including an idempotency key reused with different input",
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Unprocessable",
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Rate limited; see Retry-After",
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error",
-                },
-              },
-            },
-            "description": "Temporarily unavailable; see Retry-After",
-          },
-        },
-        "security": [
-          {
-            "bearerAuth": [],
-          },
-        ],
-        "summary": "Get an editor timeline",
-        "tags": [
-          "Clips",
-        ],
-      },
-    },
     "/api/v1/events": {
       "get": {
         "description": "Polls what finished in this Workspace, including work no request started, such as an Autopilot import. Events are ordered by seq; pass the returned nextCursor as \`after\`. Delivery is at least once, so deduplicate by event id. Events expire after 30 days; re-sync from the list endpoints if a poller was down longer. order=desc returns the newest events, newest first, for pollers that read the newest page each time and deduplicate by id: at most limit (200) matching events per poll interval. Queue proposals (social_post.proposed) and posting outcomes (social_post.finished) need the publishing:read scope: a request that names only those types without it is refused with scope_required, and one that mixes them with other types gets the other types.",
@@ -5604,6 +5592,283 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
           },
         ],
         "summary": "Issue Download Grants and subtitles",
+        "tags": [
+          "Exports",
+        ],
+      },
+    },
+    "/api/v1/exports/{id}/editor-package": {
+      "get": {
+        "description": "The editor package of each format that has one, or of \`variantId\`: its status, its progress from 0 to 100 while preparing, and a private download link once it is ready. A link works for up to an hour and never after the package expires; call again for a new one. A package that expired or was never made is 404 \`editor_package_expired\`.",
+        "parameters": [
+          {
+            "description": "Resource ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Resource ID",
+              "format": "uuid",
+              "type": "string",
+            },
+          },
+          {
+            "description": "One format of the export. Leave it out to read every format",
+            "in": "query",
+            "name": "variantId",
+            "required": false,
+            "schema": {
+              "description": "One format of the export. Leave it out to read every format",
+              "format": "uuid",
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorPackagesResult",
+                },
+              },
+            },
+            "description": "The packages",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Invalid request",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Missing or invalid API key",
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Plan or billing refusal. \`plan_feature_required\` and \`plan_limit_reached\` name the feature or limit, the current tier, and the required tier in \`details\`; \`credits_exhausted\` reports the month's credits; \`integration_access_unavailable\` means the Workspace isn't active",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Scope, role, or Workspace boundary refusal",
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Not found",
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Conflict, including an idempotency key reused with different input",
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Unprocessable",
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Rate limited; see Retry-After",
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Temporarily unavailable; see Retry-After",
+          },
+        },
+        "security": [
+          {
+            "bearerAuth": [],
+          },
+        ],
+        "summary": "Get an editor package",
+        "tags": [
+          "Exports",
+        ],
+      },
+      "post": {
+        "description": "Prepares one ZIP that holds a finished export format as layers for Premiere Pro: the picture, titles, graphics, captions, logo and fades as separate layers, the speech, music and sound effects as separate tracks, and the original shots. It takes a few minutes. Follow it with GET /exports/{id}/editor-package; it is not an operation. The ZIP is available for 24 hours after it is ready, and can be made again. Needs the Pro plan and a clip of up to 10 minutes. Send variantId when the export has several formats. A format has one package, so sending the request again is safe and returns the same one.",
+        "parameters": [
+          {
+            "description": "Resource ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "Resource ID",
+              "format": "uuid",
+              "type": "string",
+            },
+          },
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEditorPackageRequest",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedEditorPackageResult",
+                },
+              },
+            },
+            "description": "The package",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Invalid request",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Missing or invalid API key",
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Plan or billing refusal. \`plan_feature_required\` and \`plan_limit_reached\` name the feature or limit, the current tier, and the required tier in \`details\`; \`credits_exhausted\` reports the month's credits; \`integration_access_unavailable\` means the Workspace isn't active",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Scope, role, or Workspace boundary refusal",
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Not found",
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Conflict, including an idempotency key reused with different input",
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Unprocessable",
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Rate limited; see Retry-After",
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error",
+                },
+              },
+            },
+            "description": "Temporarily unavailable; see Retry-After",
+          },
+        },
+        "security": [
+          {
+            "bearerAuth": [],
+          },
+        ],
+        "summary": "Create an editor package",
         "tags": [
           "Exports",
         ],

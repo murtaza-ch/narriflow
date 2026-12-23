@@ -1,6 +1,5 @@
 import { campaignOperationService } from "@narriflow/services/campaign-operation.service";
 import { clipExportService } from "@narriflow/services/clip-export.service";
-import { clipTimelineService } from "@narriflow/services/clip-timeline.service";
 import { getLastWorkflowSeq } from "@narriflow/services/workflow.service";
 import { workspaceLibraryService } from "@narriflow/services/workspace-library.service";
 import {
@@ -8,10 +7,10 @@ import {
   createClipShareLinkSchema,
   createExportBundleSchema,
   resolvePricingTier,
-  timelineFormatSchema,
 } from "@narriflow/validators";
 import {
   type ClipExportDetail,
+  createEditorPackageRequestSchema,
   type ExportBundleDownloadGrant,
   workspaceExportDownloadQuerySchema,
   workspaceExportsQuerySchema,
@@ -26,19 +25,17 @@ import { exportsAdmission as access } from "./admission";
 export interface ExportsRouteDeps {
   campaignOperationService: typeof campaignOperationService;
   clipExportService: typeof clipExportService;
-  clipTimelineService: typeof clipTimelineService;
   workspaceLibraryService: Pick<typeof workspaceLibraryService, "listExports" | "listExportProjects">;
   getLastWorkflowSeq: typeof getLastWorkflowSeq;
 }
 
 const NO_STORE = { "Cache-Control": "private, no-store" } as const;
 
-/** Export bundles, versioned clip exports, subtitles, timelines and share links. */
+/** Export bundles, versioned clip exports, subtitles, Editor Packages and share links. */
 export function createExportsRoutes(deps: ExportsRouteDeps) {
   const {
     campaignOperationService,
     clipExportService,
-    clipTimelineService,
     workspaceLibraryService,
     getLastWorkflowSeq,
   } = deps;
@@ -311,7 +308,7 @@ export function createExportsRoutes(deps: ExportsRouteDeps) {
         // completion could land after the export read but before the cursor, and
         // the page's stream would start past an event its snapshot never saw.
         const lastSeq = await getLastWorkflowSeq(projectId);
-        const result = await clipExportService.getOwned(
+        const result = await clipExportService.getOwnedDetail(
           getActor(c),
           projectId,
           c.req.param("clipId"),
@@ -348,42 +345,36 @@ export function createExportsRoutes(deps: ExportsRouteDeps) {
       },
     )
 
-    // The clip's current edit as an editor timeline plus its SRT, in one ZIP.
-    // The editor revision travels in a header so the page can show what it fetched.
-    .get(
-      "/projects/:id/clips/:clipId/timeline/:format",
-      pathParams(["id", "clipId"], "format"),
+    // The clip as layers for a desktop editor. Asking again returns the package a format already has.
+    .post(
+      "/projects/:id/clips/:clipId/exports/:exportId/editor-package",
+      uuidParams("id", "clipId", "exportId"),
+      validate("json", createEditorPackageRequestSchema),
       async (c) => {
-        const format = timelineFormatSchema.safeParse(c.req.param("format"));
-        if (!format.success) return c.json({ error: "timeline_format_invalid" }, 400);
-        const archive = await clipTimelineService.archive(
-          getActor(c),
-          c.req.param("id"),
-          c.req.param("clipId"),
-          format.data,
-        );
-        return c.body(archive.bytes, 200, {
-          "Content-Type": "application/zip",
-          "Content-Disposition": `attachment; filename="${archive.fileName}"`,
-          "X-Editor-Revision": String(archive.editorRevision),
-          ...NO_STORE,
+        const { id: projectId, clipId, exportId } = c.req.valid("param");
+        const view = await clipExportService.createEditorPackage(getActor(c), {
+          projectId,
+          clipId,
+          exportId,
+          variantId: c.req.valid("json").variantId,
         });
+        return c.json({ package: view }, 202);
       },
     )
 
-    // A Download Grant for the original source, under the file name its
-    // timelines refer to. JSON, so the page can show a refusal.
-    .get(
-      "/projects/:id/clips/:clipId/timeline-source",
-      uuidParams("id", "clipId"),
+    // A Download Grant, fetched on the click that uses it.
+    .post(
+      "/projects/:id/clips/:clipId/exports/:exportId/editor-package/download",
+      uuidParams("id", "clipId", "exportId"),
+      validate("json", createEditorPackageRequestSchema),
       async (c) => {
-        const source = await clipTimelineService.issueSourceGrant(
+        const grant = await clipExportService.issueEditorPackageGrant(
           getActor(c),
-          c.req.param("id"),
-          c.req.param("clipId"),
+          c.req.valid("param").exportId,
+          c.req.valid("json").variantId,
           { credentialKind: "session" },
         );
-        return c.json(source, 200, NO_STORE);
+        return c.json(grant, 200, NO_STORE);
       },
     )
 

@@ -2,6 +2,8 @@ import type { QueryClient } from "@tanstack/query-core";
 import type {
   CreateClipExportInput,
   CreateExportBundleInput,
+  EditorPackageDownload,
+  EditorPackageView,
   ExportBundleDownloadGrant,
   ExportDownloadGrant,
 } from "@narriflow/validators/api/exports";
@@ -44,10 +46,29 @@ export const exportCommands = {
       .then((response) => response.json());
   },
 
-  /** A Download Grant for the clip's original source under the file name its timelines refer to. */
-  timelineSourceGrant(client: ExportsClient, projectId: string, clipId: string, signal?: AbortSignal) {
-    return client.projects[":id"].clips[":clipId"]["timeline-source"]
-      .$get({ param: { id: projectId, clipId } }, signal ? { init: { signal } } : undefined)
+  /** Starts the Editor Package of one format, or returns the live one. `variantId` may be left out when the export has one format. */
+  createEditorPackage(
+    client: ExportsClient,
+    projectId: string,
+    clipId: string,
+    exportId: string,
+    variantId?: string,
+  ): Promise<EditorPackageView> {
+    return client.projects[":id"].clips[":clipId"].exports[":exportId"]["editor-package"]
+      .$post({ param: { id: projectId, clipId, exportId }, json: { variantId } })
+      .then(async (response) => (await response.json()).package);
+  },
+
+  /** A Download Grant for a ready Editor Package. It never works past the package's own expiry. */
+  editorPackageDownload(
+    client: ExportsClient,
+    projectId: string,
+    clipId: string,
+    exportId: string,
+    variantId?: string,
+  ): Promise<EditorPackageDownload> {
+    return client.projects[":id"].clips[":clipId"].exports[":exportId"]["editor-package"].download
+      .$post({ param: { id: projectId, clipId, exportId }, json: { variantId } })
       .then((response) => response.json());
   },
 

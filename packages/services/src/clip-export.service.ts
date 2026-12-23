@@ -1161,7 +1161,7 @@ export class ClipExportService {
     input: { projectId: string; clipId: string; exportId: string; variantId?: string },
     options: { beforeMutation?: (tx: Prisma.TransactionClient) => Promise<void>; check?: ActorCheck } = {},
   ): Promise<EditorPackageView> {
-    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download", options.check);
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume", options.check);
     return requirePrisma().$transaction(async (tx) => {
       // library lock before any asset or kit lock; see library-reference-guard.ts. A package makes the format's
       // frozen snapshot executable again, so it is a reference writer.

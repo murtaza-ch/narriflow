@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { captionedVideoOptionsSchema } from "./captioned-video";
+import { createEditorPackageRequestSchema as createEditorPackageInput, editorPackageViewSchema } from "./editor-package";
 import { finishingSettingsSchema } from "./finishing";
 import { proposeSocialPostSchema } from "./publishing-queue";
 import { acceptedRecipeSchema, clipExportRequestSchema, clipViewSchema, exportViewSchema, generationSettingsSchema, projectViewSchema, recipeIdSchema, recipeViewSchema, refuseRecipeWithInlineSettings } from "./integration";
 import { LIBRARY_SEARCH_DEFAULT_LIMIT, LIBRARY_SEARCH_MAX_LIMIT, librarySearchQuerySchema, librarySearchResultSchema } from "./library-search";
-import { mcpAccountsResultSchema, mcpBrandProfilesResultSchema, mcpProposedSocialPostResultSchema, mcpClipTimelineResultSchema, mcpExportDownloadResultSchema, mcpExportOutputSchema, mcpOperationStatusResultSchema, mcpProgressSchema, mcpWorkspaceUsageResultSchema, moreMomentsSchema } from "./mcp";
-import { timelineFormatSchema } from "./timeline-export";
+import { mcpAccountsResultSchema, mcpBrandProfilesResultSchema, mcpProposedSocialPostResultSchema, mcpEditorPackagesResultSchema, mcpExportDownloadResultSchema, mcpExportOutputSchema, mcpOperationStatusResultSchema, mcpProgressSchema, mcpWorkspaceUsageResultSchema, moreMomentsSchema } from "./mcp";
 import { uploadMimeTypeSchema, MAX_UPLOAD_SIZE_BYTES } from "./upload";
 import { createWebhookRequestSchema, webhookViewSchema } from "./webhook-subscription";
 import { parseWorkspaceEventTypes, WORKSPACE_EVENT_DEFAULT_LIMIT, WORKSPACE_EVENT_MAX_LIMIT, WORKSPACE_EVENT_TYPES, workspaceEventCursorSchema, workspaceEventOrderSchema, workspaceEventsResultSchema } from "./workspace-event";
@@ -192,8 +192,10 @@ export const createdExportResultSchema = z.strictObject({
 export const exportResultSchema = z.strictObject({ export: exportSchema }).meta({ id: "ExportResult" });
 export const exportDownloadQuery = z.object({ variantId: id.optional() });
 export const exportDownloadResultSchema = mcpExportDownloadResultSchema.meta({ id: "ExportDownload" });
-export const clipTimelineQuery = z.object({ format: timelineFormatSchema.describe("xmeml for Premiere Pro, fcpxml for Final Cut Pro and DaVinci Resolve, edl for any editor") });
-export const clipTimelineResultSchema = mcpClipTimelineResultSchema.meta({ id: "ClipTimeline" });
+export const createEditorPackageRequestSchema = createEditorPackageInput.meta({ id: "CreateEditorPackageRequest" });
+export const createdEditorPackageResultSchema = z.strictObject({ package: editorPackageViewSchema }).meta({ id: "CreatedEditorPackageResult" });
+export const editorPackageQuery = z.object({ variantId: id.optional().describe("One format of the export. Leave it out to read every format") });
+export const editorPackagesResultSchema = mcpEditorPackagesResultSchema.meta({ id: "EditorPackagesResult" });
 
 export const operationSchema = mcpOperationStatusResultSchema.omit({ operation: true }).extend({
   operationId: z.string(),

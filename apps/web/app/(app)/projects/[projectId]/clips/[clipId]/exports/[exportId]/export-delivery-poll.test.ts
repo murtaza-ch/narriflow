@@ -8,8 +8,8 @@ const SNAPSHOT_URL_TTL_MS = 60 * 60_000;
 
 type Status = "queued" | "rendering" | "partial_ready" | "ready" | "failed";
 /** The export's query, just read (or, with no status, never answered). */
-const read = (status: Status | undefined, hasFiles: boolean) =>
-  ({ state: { data: status && { status, variants: [{ hasAsset: hasFiles }] }, dataUpdatedAt: Date.now(), errorUpdatedAt: 0 } });
+const read = (status: Status | undefined, hasFiles: boolean, packages: ("preparing" | "ready" | "failed")[] = []) =>
+  ({ state: { data: status && { status, variants: [{ hasAsset: hasFiles }], editorPackages: packages.map((item) => ({ status: item })) }, dataUpdatedAt: Date.now(), errorUpdatedAt: 0 } });
 
 describe("the export page's refresh", () => {
   test("an active export reads at most once a minute with its stream up, twice with it down", () => {
@@ -38,6 +38,15 @@ describe("the export page's refresh", () => {
     expect(FILE_URL_REFRESH_MS).toBeLessThan(SNAPSHOT_URL_TTL_MS);
   });
 
+  test("a finished export reads at a render's pace while any editor package is preparing, then only renews its links", () => {
+    for (const [down, base] of [[false, LIVE_READ_MS], [true, DOWN_READ_MS]] as const) {
+      const pace = exportRefreshMs(read("ready", true, ["ready", "preparing"]), down) as number;
+      expect(pace).toBeGreaterThan(base - 1_000);
+      expect(pace).toBeLessThanOrEqual(base * 1.5);
+    }
+    expect(exportRefreshMs(read("ready", true, ["ready", "failed"]), false)).toBe(FILE_URL_REFRESH_MS);
+  });
+
   test("a settled export without files, or a missing read, never repeats", () => {
     expect(exportRefreshMs(read("failed", false), true)).toBe(false);
     expect(exportRefreshMs(read("ready", false), false)).toBe(false);
@@ -50,13 +59,15 @@ describe("an export page that renders again every 5 s", () => {
   beforeEach(() => { jest.useFakeTimers(); environmentManager.setIsServer(() => false); focusManager.setFocused(true); });
   afterEach(() => { jest.useRealTimers(); environmentManager.setIsServer(() => typeof window === "undefined"); focusManager.setFocused(undefined); });
 
-  for (const [streamDown, fewest, most] of [[false, 6, 10], [true, 13, 20]] as const) {
-    test(`still reads a rendering export on cadence, stream down=${streamDown}`, async () => {
+  for (const [what, streamDown, fewest, most] of [["rendering", false, 6, 10], ["rendering", true, 13, 20], ["packaging", false, 6, 10], ["packaging", true, 13, 20]] as const) {
+    test(`still reads a ${what} export on cadence, stream down=${streamDown}`, async () => {
       let reads = 0;
       // As the delivery client mounts it.
       const options = () => ({
         queryKey: ["export"],
-        queryFn: async () => { reads += 1; return { status: "rendering" as const, variants: [{ hasAsset: false }] }; },
+        queryFn: async () => { reads += 1; return what === "rendering"
+          ? { status: "rendering" as const, variants: [{ hasAsset: false }], editorPackages: [] }
+          : { status: "ready" as const, variants: [{ hasAsset: true }], editorPackages: [{ status: "preparing" as const }] }; },
         refetchOnMount: false, refetchOnWindowFocus: false, refetchIntervalInBackground: false,
         refetchInterval: (query: Parameters<typeof exportRefreshMs>[0]) => exportRefreshMs(query, streamDown),
       });

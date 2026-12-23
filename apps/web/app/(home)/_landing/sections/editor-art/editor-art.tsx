@@ -90,15 +90,15 @@ export function CutawayArt() {
   );
 }
 
-/** The timeline formats Narriflow exports (`content/docs/editor-timelines.mdx`). */
+/** Files of the editor package (`content/docs/editor-packages.mdx`). */
 const FILES = [
   { ext: ".xml", app: "Premiere Pro" },
-  { ext: ".fcpxml", app: "Resolve, Final Cut" },
-  { ext: ".edl", app: "Any editor" },
+  { ext: ".mov", app: "Captions, titles" },
+  { ext: ".wav", app: "Voice, music" },
 ] as const;
 
-/** Export to Premiere and DaVinci: three file rows that tick in one after another. */
-export function TimelineFilesArt() {
+/** Export to Premiere Pro: three file rows that tick in one after another. */
+export function PackageFilesArt() {
   return (
     <div className="eda">
       <div className="eda-files">

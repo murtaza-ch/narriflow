@@ -6,7 +6,7 @@ import { Frame, type FrameTone, Section, SectionHeader } from "../section-kit";
 import type { StudioPreset } from "../studio/model";
 import { Studio, type StudioFootageSource } from "../studio/studio";
 import type { CaptionStyle, ExportFacts, PlanTags, Sample, SampleCues } from "../types";
-import { CaptionWordsArt, CutawayArt, SoundLanesArt, TimelineFilesArt } from "./editor-art/editor-art";
+import { CaptionWordsArt, CutawayArt, SoundLanesArt, PackageFilesArt } from "./editor-art/editor-art";
 import { ArtStage } from "./more-art/art-stage";
 import { planBadgeFor } from "./plan-badge";
 import "./section-reveal.css";
@@ -47,11 +47,11 @@ const CARDS: readonly Card[] = [
   { key: "broll", title: "B-roll and motion", line: "Cutaways and motion graphics on the timeline.", tone: "amber", art: <CutawayArt /> },
   {
     key: "export",
-    title: "Export to Premiere and DaVinci",
-    line: "Open the same cut in your own editor.",
+    title: "Export to Premiere Pro",
+    line: "Open the clip as layers in one ZIP.",
     tone: "teal",
-    art: <TimelineFilesArt />,
-    href: "/docs/editor-timelines",
+    art: <PackageFilesArt />,
+    href: "/docs/editor-packages",
     gated: true,
   },
 ];
@@ -59,13 +59,13 @@ const CARDS: readonly Card[] = [
 /**
  * Editor (`#editor`, PAGE-V4 section 6): the Studio window in one wide frame, a working
  * editor the script drives through four edits and the visitor can take over, then four cards
- * under it, each with a small piece of the interface. The export card links to the timeline
+ * under it, each with a small piece of the interface. The export card links to the package
  * docs and carries the plan tag for `export.timelines`, which the shared `planTags` prop does
  * not include, so it is read from the catalog here. The tag is plain text inside the card's
  * link (a link may not hold another link).
  */
 export function Editor({ sample, cues, classicStyles, exportFacts }: EditorProps) {
-  const timelines = planBadgeFor("export.timelines");
+  const packages = planBadgeFor("export.timelines");
   return (
     <Section id="editor" wide className="ed">
       <div className="sx-head" data-reveal="fade">
@@ -106,10 +106,10 @@ export function Editor({ sample, cues, classicStyles, exportFacts }: EditorProps
                   ) : (
                     card.title
                   )}
-                  {card.gated && timelines ? (
+                  {card.gated && packages ? (
                     <span className="sx-plan">
                       <span className="lp-sr">Included from the </span>
-                      {timelines.name}
+                      {packages.name}
                       <span className="lp-sr"> plan</span>
                     </span>
                   ) : null}

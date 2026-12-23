@@ -76,9 +76,10 @@ function ExportDeliveryReady({ detail, bootstrap }: { detail: ClipExportDetail; 
     <ExportDeliveryClient
       initialExport={initialExport}
       initialSeq={lastSeq}
-      timelineRequirement={planFeatureRequirement(tier, "export.timelines")?.message ?? null}
-      timelineUpgrade={featureUpgradePrompt(tier, "export.timelines", "Upgrade to edit in your own editor")}
+      editorPackageRequirement={planFeatureRequirement(tier, "export.timelines")?.message ?? null}
+      editorPackageUpgrade={featureUpgradePrompt(tier, "export.timelines", "Upgrade to edit in your own editor")}
       canEdit={capabilities["content.edit"]}
+      canPrepare={capabilities["processing.consume"]}
       publishingUpgrade={featureUpgradePrompt(tier, "publishing.schedule", "Upgrade to publish your clips")}
       canSendForReview={capabilities["review.manage"]}
       reviewUpgrade={featureUpgradePrompt(tier, "review.rooms", "Upgrade to share projects for client review")}

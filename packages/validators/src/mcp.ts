@@ -6,7 +6,7 @@ import { autopilotStatusSchema } from "./autopilot";
 import { finishingSettingsSchema } from "./finishing";
 import { postingScheduleSchema } from "./posting-schedule";
 import { proposeSocialPostSchema, socialPostProposalSchema } from "./publishing-queue";
-import { timelineFormatSchema } from "./timeline-export";
+import { editorPackageDownloadSchema, editorPackageViewSchema } from "./editor-package";
 import { captionedVideoOptionsSchema, framingNoticeSchema } from "./captioned-video";
 import { acceptedRecipeSchema, clipExportRequestSchema, clipViewSchema, exportViewSchema, generationSettingsSchema, projectViewSchema, recipeIdSchema, recipesResultSchema, refuseRecipeWithInlineSettings } from "./integration";
 import { LIBRARY_SEARCH_DEFAULT_LIMIT, librarySearchLimitSchema, librarySearchQuerySchema, librarySearchResultSchema } from "./library-search";
@@ -153,17 +153,16 @@ export const mcpExportDownloadResultSchema = z.strictObject({
   variants: z.array(z.strictObject({ variantId: id, aspectRatio: clipAspectRatioSchema, resolution: clipExportResolutionSchema, watermark: z.boolean(), fileName: z.string().max(200), sizeBytes: z.number().int().nonnegative().nullable(), downloadUrl: z.string().url().max(8_192).describe("Private Download Grant; do not share or store"), expiresAt: date })).max(4),
   subtitles: z.array(z.strictObject({ format: z.enum(["srt", "vtt"]), fileName: z.string().max(200), content: z.string().max(500_000) })).max(2),
 });
-export const mcpGetClipTimelineSchema = z.strictObject({ ...mcpWorkspaceInput, projectId: id, clipId: id, format: timelineFormatSchema });
-export const mcpClipTimelineResultSchema = z.strictObject({
-  projectId: id, clipId: id, editorRevision: z.number().int().nonnegative(), format: timelineFormatSchema,
-  timeline: z.strictObject({ fileName: z.string().max(200), content: z.string().max(2_000_000).describe("Timeline file text; save it beside the source file under fileName") }),
-  subtitles: z.strictObject({ format: z.literal("srt"), fileName: z.string().max(200), content: z.string().max(500_000) }),
-  source: z.strictObject({
-    fileName: z.string().max(200).describe("The name the timeline refers to; save the source file under it"),
-    sizeBytes: z.number().int().nonnegative().nullable(),
-    downloadUrl: z.string().url().max(8_192).describe("Private Download Grant; do not share or store"),
-    expiresAt: date,
-  }),
+export const mcpCreateEditorPackageSchema = z.strictObject({ workspaceId: id,
+  clientIdempotencyKey: id.optional().describe("Not needed here: a format has one package, so asking again returns the same one"),
+  exportId: id, variantId: id.optional().describe("The format to package. Leave it out when the export has one format") });
+export const mcpCreatedEditorPackageResultSchema = z.strictObject({ package: editorPackageViewSchema, statusTool: z.literal("narriflow_get_editor_package") });
+export const mcpGetEditorPackageSchema = z.strictObject({ ...mcpWorkspaceInput, exportId: id, variantId: id.optional().describe("Leave it out to read the package of every format") });
+export const mcpEditorPackagesResultSchema = z.strictObject({
+  exportId: id,
+  packages: z.array(editorPackageViewSchema.extend({
+    download: editorPackageDownloadSchema.nullable().describe("A private link once the package is ready, else null; do not share or store"),
+  })).min(1).max(4),
 });
 export const mcpListRecipesSchema = z.strictObject(mcpWorkspaceInput);
 export const mcpRecipesResultSchema = recipesResultSchema;

@@ -1,4 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
+import { ClipExportError } from "@narriflow/services/clip-export.service";
+import { PlanRequirementError } from "@narriflow/services/plan-features";
 import type { AppUser, WorkspaceActorContext } from "@narriflow/auth";
 import { createRequestPolicyRuntime } from "../../http/request-policy-runtime";
 import { createInventoryApp } from "../../test-app";
@@ -218,13 +220,13 @@ describe("project render states", () => {
 describe("export detail", () => {
   const path = `/api/projects/${PROJECT_ID}/clips/${CLIP_ID}/exports/${EXPORT_ID}`;
 
-  test("carries the Project's workflow cursor", async () => {
-    const getOwned = mock(async () => ({ id: EXPORT_ID, status: "rendering" }));
+  test("carries the Editor Packages and the Project's workflow cursor", async () => {
+    const getOwnedDetail = mock(async () => ({ id: EXPORT_ID, status: "rendering", editorPackages: [] }));
     const getLastWorkflowSeq = mock(async () => 41);
-    const app = appWith({ clipExportService: { getOwned } as never, getLastWorkflowSeq });
+    const app = appWith({ clipExportService: { getOwnedDetail } as never, getLastWorkflowSeq });
     const response = await request(app, path);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ id: EXPORT_ID, status: "rendering", lastSeq: 41 });
+    expect(await response.json()).toEqual({ id: EXPORT_ID, status: "rendering", editorPackages: [], lastSeq: 41 });
     expect(getLastWorkflowSeq).toHaveBeenCalledWith(PROJECT_ID);
   });
 
@@ -240,13 +242,13 @@ describe("export detail", () => {
       seq = 41; status = "ready";
       return cursor;
     });
-    const getOwned = mock(async () => {
+    const getOwnedDetail = mock(async () => {
       reads.push("export");
       const snapshot = { id: EXPORT_ID, status };
       seq = 41; status = "ready";
       return snapshot;
     });
-    const app = appWith({ clipExportService: { getOwned } as never, getLastWorkflowSeq });
+    const app = appWith({ clipExportService: { getOwnedDetail } as never, getLastWorkflowSeq });
     const body = (await (await request(app, path)).json()) as { status: string; lastSeq: number };
     expect(reads).toEqual(["cursor", "export"]);
     // Either the snapshot already shows the completion, or the stream replays event 41 after the cursor.
@@ -256,7 +258,7 @@ describe("export detail", () => {
 
   test("a missing export is 404 export_not_found", async () => {
     const app = appWith({
-      clipExportService: { getOwned: mock(async () => null) } as never,
+      clipExportService: { getOwnedDetail: mock(async () => null) } as never,
       getLastWorkflowSeq: mock(async () => 0),
     });
     const response = await request(app, path);
@@ -268,20 +270,6 @@ describe("export detail", () => {
 describe("attachments", () => {
   const clipPath = `/api/projects/${PROJECT_ID}/clips/${CLIP_ID}`;
 
-  test("a timeline ZIP keeps its type, file name and editor revision", async () => {
-    const archive = mock(async () => ({
-      bytes: new Uint8Array([80, 75, 3, 4]),
-      fileName: "clip-fcpxml.zip",
-      editorRevision: 7,
-    }));
-    const app = appWith({ clipTimelineService: { archive } as never });
-    const response = await request(app, `${clipPath}/timeline/fcpxml`);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe("application/zip");
-    expect(response.headers.get("content-disposition")).toBe('attachment; filename="clip-fcpxml.zip"');
-    expect(response.headers.get("x-editor-revision")).toBe("7");
-  });
-
   test("subtitles keep their type and file name", async () => {
     const getSubtitles = mock(async () => [{ format: "srt", content: "1\n", fileName: "clip.srt" }]);
     const app = appWith({ clipExportService: { getSubtitles } as never });
@@ -289,5 +277,77 @@ describe("attachments", () => {
     expect(response.headers.get("content-type")).toBe("application/x-subrip; charset=utf-8");
     expect(response.headers.get("content-disposition")).toBe('attachment; filename="clip.srt"');
     expect(await response.text()).toBe("1\n");
+  });
+});
+
+describe("editor packages", () => {
+  const clipPath = `/api/projects/${PROJECT_ID}/clips/${CLIP_ID}`;
+  const path = `${clipPath}/exports/${EXPORT_ID}/editor-package`;
+  const post = (body: unknown): RequestInit => ({ method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const actor = { actorUserId: "actor-user", workspaceId: "workspace-a" };
+  const view = { id: BUNDLE_ID, variantId: VARIANT_ID, aspectRatio: "9:16", status: "preparing", progress: 0, sizeBytes: null, expiresAt: null, failure: null };
+  const grant = {
+    downloadUrl: "https://files.example/package.zip?sig=1",
+    fileName: "clip-editor-package.zip",
+    linkExpiresAt: "2026-12-23T11:00:00.000Z",
+    packageExpiresAt: "2026-12-24T10:00:00.000Z",
+  };
+
+  test("preparing answers 202 with the package of the asked format", async () => {
+    const createEditorPackage = mock(async () => view);
+    const app = appWith({ clipExportService: { createEditorPackage } as never });
+    const response = await request(app, path, post({ variantId: VARIANT_ID }));
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ package: view });
+    expect(createEditorPackage.mock.calls[0]).toMatchObject([actor, { projectId: PROJECT_ID, clipId: CLIP_ID, exportId: EXPORT_ID, variantId: VARIANT_ID }]);
+    expect((await request(app, path, post({}))).status).toBe(202);
+  });
+
+  test("a download is an uncached JSON grant for the asked format", async () => {
+    const issueEditorPackageGrant = mock(async () => grant);
+    const app = appWith({ clipExportService: { issueEditorPackageGrant } as never });
+    const response = await request(app, `${path}/download`, post({ variantId: VARIANT_ID }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(grant);
+    expect(issueEditorPackageGrant.mock.calls[0]).toMatchObject([actor, EXPORT_ID, VARIANT_ID, { credentialKind: "session" }]);
+  });
+
+  test("the services' refusals keep their code and status", async () => {
+    const refusing = (error: Error) => {
+      const refuse = mock(async () => { throw error; });
+      return appWith({ clipExportService: { createEditorPackage: refuse, issueEditorPackageGrant: refuse } as never });
+    };
+    const refusals = [
+      [path, new PlanRequirementError({ code: "plan_feature_required", message: "Editor packages need Pro", feature: "export.timelines", currentTier: "creator", requiredTier: "pro" }), 402, "plan_feature_required"],
+      [path, new ClipExportError("export_not_found", "Export not found"), 404, "export_not_found"],
+      [path, new ClipExportError("editor_package_source_not_ready", "Not ready"), 409, "editor_package_source_not_ready"],
+      [path, new ClipExportError("editor_package_clip_too_long", "Too long"), 422, "editor_package_clip_too_long"],
+      [path, new ClipExportError("editor_package_busy", "Busy"), 429, "editor_package_busy"],
+      [`${path}/download`, new ClipExportError("export_not_found", "Export not found"), 404, "export_not_found"],
+      [`${path}/download`, new ClipExportError("editor_package_not_ready", "Not ready"), 409, "editor_package_not_ready"],
+      [`${path}/download`, new ClipExportError("editor_package_expired", "Expired"), 404, "editor_package_expired"],
+    ] as const;
+    for (const [url, error, status, code] of refusals) {
+      const response = await request(refusing(error), url, post({}));
+      expect(`${code} ${response.status}`).toBe(`${code} ${status}`);
+      expect(await response.json()).toMatchObject({ error: code });
+    }
+  });
+
+  test("a Workspace the caller is not in, a viewer, a spent limit and a malformed format never reach the service", async () => {
+    const createEditorPackage = mock(async () => view);
+    const services = { clipExportService: { createEditorPackage } as never };
+    const elsewhere = post({});
+    expect((await request(appWith(services), path, { ...elsewhere, headers: { ...elsewhere.headers, "x-workspace-id": "workspace-b" } })).status).toBeGreaterThanOrEqual(400);
+    expect((await request(appWith(services, { role: "viewer" }), path, post({}))).status).toBe(403);
+    expect((await request(appWith(services, { rateAllowed: false }), path, post({}))).status).toBe(429);
+    expect((await request(appWith(services), path, post({ variantId: "nope" }))).status).toBe(400);
+    expect(createEditorPackage).not.toHaveBeenCalled();
+  });
+
+  test("the old editor timeline routes are gone", async () => {
+    const app = appWith({});
+    for (const old of ["timeline/xmeml", "timeline-source"]) expect((await request(app, `${clipPath}/${old}`)).status).toBe(404);
   });
 });

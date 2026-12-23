@@ -1,0 +1,146 @@
+---
+title: Edit in Premiere Pro
+sidebarTitle: Editor packages
+description: Download a finished clip as layers in one ZIP and keep editing it in Premiere Pro.
+---
+
+An editor package is a finished clip as layers, in one ZIP. In Premiere Pro you get a sequence with the picture, captions, titles, graphics, voice, music and effects on separate tracks. With nothing changed, it looks like the exported video.
+
+Editor packages are on the Pro and Business plans and use no credits.
+
+## Get the ZIP
+
+<Steps>
+  <Step title="Open a finished export">
+    Open the clip's export page. If the export has several formats, pick the one you want under the video. Each format has its own package.
+  </Step>
+  <Step title="Prepare the package">
+    Under **Edit in your own editor**, select **Prepare for Premiere Pro**. It takes a few minutes. You can leave the page and come back.
+  </Step>
+  <Step title="Download it">
+    Select **Download ZIP**. The row shows the size and when the ZIP stops being available.
+  </Step>
+</Steps>
+
+## Open it in Premiere Pro
+
+<Steps>
+  <Step title="Unzip the whole folder">
+    Do not open files from inside the ZIP. Keep the `media` folder beside `Open in Premiere.xml`.
+  </Step>
+  <Step title="Import the XML">
+    Choose **File → Import** and select `Open in Premiere.xml`.
+  </Step>
+  <Step title="Open the sequence">
+    Double-click the new sequence in the Project panel. If Premiere Pro asks for a file, point it to the `media` folder.
+  </Step>
+</Steps>
+
+## What is in the ZIP
+
+| File | What it is |
+| --- | --- |
+| `Open in Premiere.xml` | The sequence |
+| `How to open.txt` | A short guide |
+| `captions.srt` | The spoken words with their times, when the clip has captions |
+| `media/` | The video, layer and sound files the sequence uses |
+
+## The tracks
+
+Video tracks, from the bottom:
+
+| Track | What it holds |
+| --- | --- |
+| Original shots | Your footage, placed and cropped as in the clip. These clips are turned off. A split layout has one track for each part. |
+| Picture | The finished picture without the layers above it. B-roll, scenes, images or videos placed over the clip, and transitions are part of it. |
+| Text | Each title as its own transparent video |
+| Graphics | Each motion graphic as its own transparent video |
+| Captions | Each caption as its own transparent video |
+| Logo | Your logo for the whole clip |
+| Fades | Each fade as its own transparent video |
+
+Audio tracks are the voice, music and sound effects, each at its final level, and the original sound, which is turned off. A track with nothing on it is left out.
+
+To change a crop or a cut, turn on the original shot and turn off the picture above it. In Premiere Pro, right-click a clip and select **Enable** to turn it on or off. The original footage has up to 30 seconds to spare before and after the clip, so you can extend its start or end.
+
+## Change how the captions look
+
+The caption layers are videos, so you can move, trim or delete them but not retype them. To use your own style, replace them with the SRT:
+
+<Steps>
+  <Step title="Hide the caption layers">
+    Select the eye icon on the captions track.
+  </Step>
+  <Step title="Add the SRT">
+    Import `captions.srt` and drag it from the Project panel onto the sequence. Premiere Pro makes a caption track.
+  </Step>
+  <Step title="Style the captions">
+    Select a caption on that track and set its font, size and colour. You can also edit the words.
+  </Step>
+</Steps>
+
+The SRT carries the words and times only, not the colours, animation or emojis.
+
+## Limits
+
+- **24 hours.** The ZIP can be downloaded for 24 hours after it is ready. After that, prepare it again on the same page.
+- **10 minutes.** The clip can be up to 10 minutes long.
+- **1080p.** The package is always 1080p, even when the export is 720p or 4K.
+- **Video only.** A project made from an audio file has no package.
+- **The exported version.** The package matches the export you opened, even if you edited the clip since. To include newer edits, export the clip again.
+- **Two at a time.** A Workspace can have two packages in progress.
+
+The exported video limits very loud peaks. The separate sound files do not, so check the level after you change them.
+
+## Get a package from code
+
+Ask for the package, then read it until it is ready. Creating it needs the `exports:write` scope and reading it needs `exports:read`. Asking twice is safe: a format has one package, and you get the same one back.
+
+<CodeGroup>
+
+```typescript TypeScript
+const BASE = "https://api.narriflow.example/api/v1";
+const url = `${BASE}/exports/${exportId}/editor-package`;
+const headers = { Authorization: `Bearer ${process.env.NARRIFLOW_API_KEY}` };
+
+await fetch(url, {
+  method: "POST",
+  headers: { ...headers, "Content-Type": "application/json" },
+  body: JSON.stringify({}),
+});
+
+// Repeat this read every 30 seconds until the status is "ready" or "failed".
+const { packages } = await (await fetch(url, { headers })).json();
+if (packages[0].status === "ready") console.log(packages[0].download.downloadUrl);
+```
+
+```bash cURL
+curl -X POST "$BASE/exports/$EXPORT_ID/editor-package" \
+  -H "Authorization: Bearer $NARRIFLOW_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+
+curl "$BASE/exports/$EXPORT_ID/editor-package" \
+  -H "Authorization: Bearer $NARRIFLOW_API_KEY"
+```
+
+```python Python
+import os, requests
+
+BASE = "https://api.narriflow.example/api/v1"
+url = f"{BASE}/exports/{export_id}/editor-package"
+headers = {"Authorization": f"Bearer {os.environ['NARRIFLOW_API_KEY']}"}
+
+requests.post(url, headers=headers, json={}).raise_for_status()
+
+# Repeat this read every 30 seconds until the status is "ready" or "failed".
+package = requests.get(url, headers=headers).json()["packages"][0]
+if package["status"] == "ready":
+    print(package["download"]["downloadUrl"])
+```
+
+</CodeGroup>
+
+When the export has several formats, send the `variantId` of the one you want. `GET /exports/{id}` lists them. A download link works for up to an hour and never after the package ends; read the package again for a new link. A package that ended or was never made returns `404 editor_package_expired`. See [Create an editor package](/docs/api-reference/exports/create-an-editor-package) in the API reference.
+
+Assistants use `narriflow_create_editor_package` and `narriflow_get_editor_package`, described in [Tools](/docs/ai/tools).

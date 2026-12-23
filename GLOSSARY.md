@@ -558,9 +558,9 @@ _Avoid_: Share link, project snapshot, approval request
 One short-lived private URL issued on explicit request for one finished export file, together with subtitle text derived from the export's frozen snapshot. Each request issues fresh grants; listings and status results never contain them, and audit logs record the grant without its URL.
 _Avoid_: Download link (that names the signed-in export page), share link
 
-**Editor Timeline**:
-A clip's current edit written for Premiere Pro (xmeml), Final Cut Pro and DaVinci Resolve (FCPXML), or any editor (EDL): the Project's original source, cut at the ranges the render keeps, with the clip's captions as SRT. Cuts and captions come from the same render timing and cut plan as an export, so they keep the same footage and words. Scenes, overlays, and burned-in captions are not timeline layers. The source is too large to zip, so it comes as a Download Grant under the file name the timeline refers to. Frame rate, dimensions, audio, and any embedded start timecode come from the source probe measured at ingest; a Project ingested before that exists, an audio-only source, and a source whose frame rate is not a standard editor rate have no Editor Timeline. Each cut sits at its edited time rounded once, so frame rounding never accumulates against the captions.
-_Avoid_: Project file, render, export (an Editor Timeline renders nothing)
+**Editor Package**:
+One finished format of a Clip Export as layers for Premiere Pro, in one ZIP: the finished picture, each title, graphic, caption, logo and fade as its own transparent piece, separate voice, music and sound-effect tracks, the original shots switched off at the bottom with up to 30 seconds spare on each side, the captions as SRT, and a short guide. It is made on request from the export's frozen snapshot, never from the clip's current edit, always at 1080p, and costs no credits. A format has one live package at a time. It can be downloaded for 24 hours after it is ready through Download Grants that never outlive it; after that it reads as absent and can be made again. A clip over 10 minutes and an audio-only source have no Editor Package.
+_Avoid_: Editor timeline, project file, export bundle (a ZIP of finished videos)
 
 **Generated Media Job**:
 One metered provider request that may produce a Visual Asset after moderation and usage settlement.

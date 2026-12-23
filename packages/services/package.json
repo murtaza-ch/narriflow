@@ -230,10 +230,6 @@
       "types": "./src/brand-profile.service.ts",
       "default": "./src/brand-profile.service.ts"
     },
-    "./clip-timeline.service": {
-      "types": "./src/clip-timeline.service.ts",
-      "default": "./src/clip-timeline.service.ts"
-    },
     "./review.service": {
       "types": "./src/review.service.ts",
       "default": "./src/review.service.ts"
@@ -741,6 +737,7 @@
     "./generation-finishing-maintenance": "./src/generation-finishing-maintenance.ts",
     "./execution-maintenance-ports": "./src/execution-maintenance-ports.ts",
     "./editor-package-expiry": "./src/editor-package-expiry.ts",
+    "./integration-editor-package": "./src/integration-editor-package.ts",
     "./execution-retention-pages": "./src/execution-retention-pages.ts",
     "./execution-safety-pages": "./src/execution-safety-pages.ts",
     "./execution-account-recovery-pages": "./src/execution-account-recovery-pages.ts",

@@ -49,7 +49,8 @@ const browserPeers = {
   // Starting work and asking for its completion notice again need the same role.
   redeliver_callback: { method: "POST", path: "/projects/:id/generate" },
   get_export_download: { method: "GET", path: "/projects/:id/clips/:clipId/exports/:exportId" },
-  get_clip_timeline: { method: "GET", path: "/projects/:id/clips/:clipId/timeline/:format" },
+  create_editor_package: { method: "POST", path: "/projects/:id/clips/:clipId/exports/:exportId/editor-package" },
+  get_editor_package: { method: "POST", path: "/projects/:id/clips/:clipId/exports/:exportId/editor-package/download" },
   list_brand_profiles: { method: "GET", path: "/brand-profiles" },
   list_recipes: { method: "GET", path: "/recipes" },
   create_review_handoff: { method: "GET", path: "/projects/:id/review-rounds" },

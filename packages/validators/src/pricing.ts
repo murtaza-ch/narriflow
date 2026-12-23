@@ -288,7 +288,7 @@ export const PLAN_FEATURE_LABELS: Readonly<Record<PlanFeature, string>> = {
   "export.4k": "4K exports",
   "export.noWatermark": "Watermark-free exports",
   "export.bundles": "Export bundles",
-  "export.timelines": "Editor timelines",
+  "export.timelines": "Editor packages",
   "integrations.api": "The REST API",
   "integrations.mcp": "MCP integrations",
   "brand.profiles": "Brand Profiles",
@@ -644,7 +644,7 @@ export function planHighlights(tier: PricingTier): string[] {
         `Autopilot: ${plural(limits.autopilotRules, "active rule")}`,
         `${limits.dubs.perMonth} voice-over dubs / month`,
         `${plural(limits.socialDestinations, "social account")}, bulk scheduling, custom thumbnails`,
-        "Export bundles and Premiere / DaVinci timelines",
+        "Export bundles and editor packages for Premiere Pro",
         `${plural(limits.brandProfiles, "Brand Profile")}, ${limits.generatedImages.count} AI images / month`,
       ];
     case "business":
@@ -733,7 +733,7 @@ export function planComparison(): PlanComparisonGroup[] {
         { label: "Auto zoom", values: feature("editor.autoZoom") },
         { label: "Motion graphics", values: feature("editor.motionGraphics") },
         { label: "Export bundles", values: feature("export.bundles") },
-        { label: "Premiere / DaVinci timelines", values: feature("export.timelines") },
+        { label: "Editor packages for Premiere Pro", values: feature("export.timelines") },
       ],
     },
     {

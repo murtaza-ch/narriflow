@@ -21,11 +21,11 @@ canonical `/mcp` resource in their verified audience. Both credentials use:
 | Discovery, no scope | `narriflow_list_workspaces` |
 | `projects:read` | `narriflow_list_projects`, `narriflow_get_project`, `narriflow_search_library`, `narriflow_list_clips`, `narriflow_get_clip`, `narriflow_list_brand_profiles`, `narriflow_list_recipes`, `narriflow_get_operation` (intake and generation), `narriflow_list_events` (posting outcomes also need `publishing:read`) |
 | `usage:read` | `narriflow_get_workspace_usage` |
-| `exports:read` | `narriflow_get_clip_export`, `narriflow_get_export_download`, `narriflow_get_clip_timeline`, `narriflow_get_operation` (export), `narriflow_create_review_handoff`, `narriflow_list_review_rounds`, `narriflow_get_review_round` |
+| `exports:read` | `narriflow_get_clip_export`, `narriflow_get_export_download`, `narriflow_get_editor_package`, `narriflow_get_operation` (export), `narriflow_create_review_handoff`, `narriflow_list_review_rounds`, `narriflow_get_review_round` |
 | `autopilot:read` | `narriflow_list_autopilot_rules` |
 | `publishing:read` | `narriflow_list_social_accounts`, `narriflow_get_publishing_options`, `narriflow_list_social_publications`, `narriflow_get_social_publication` |
 | `processing:write` | `narriflow_submit_video`, `narriflow_create_captioned_video`, `narriflow_upload_video`, `narriflow_generate_clips` |
-| `exports:write` | `narriflow_create_clip_export` |
+| `exports:write` | `narriflow_create_clip_export`, `narriflow_create_editor_package` |
 | `autopilot:write` | `narriflow_create_rss_autopilot_rule`, `narriflow_run_autopilot_rule_now` |
 | `publishing:write` | `narriflow_prepare_social_post`, `narriflow_propose_social_post`, `narriflow_schedule_social_post`, `narriflow_recheck_social_publication`, `narriflow_confirm_social_publication`, `narriflow_publish_social_publication_again` |
 
@@ -33,8 +33,8 @@ New API keys default to all five read grants; writes require explicit grants.
 Run-now requires `processing.consume`, marks the rule due, preserves worker
 leases and uses normal quota admission.
 
-Mutations require explicit workspace selection and a UUID
-`clientIdempotencyKey`. Retry unchanged input with the same key after a lost
+Mutations require explicit workspace selection and, except for an editor
+package, a UUID `clientIdempotencyKey`. Retry unchanged input with the same key after a lost
 response. Changed immutable input returns a typed conflict. Domain records
 and replay receipts commit together. Link submission commits ingest and
 generation settings together, using canonical Content Pack defaults/quota.
@@ -84,7 +84,7 @@ carries that profile's snapshot. A rule pauses, with `pausedReason` in
 access or its Brand Profile can't be applied; a Workspace Owner or Admin takes
 it over in Narriflow.
 
-Every accepted mutation returns `operation: { kind, id }` and
+Except for an editor package (below), every accepted mutation returns `operation: { kind, id }` and
 `statusTool: "narriflow_get_operation"`. Operation Status follows exactly that
 work: an intake (link import or Upload Session) through its stored generation
 run, a generation through detection and its frozen renders, or an export and
@@ -99,10 +99,20 @@ changed them. Clip lists default to 20, capped at 50. Excerpts are opt-in.
 Results contain compact product facts and ordinary review links, never media
 URLs, except `narriflow_get_export_download`: on explicit request it issues
 fresh Download Grants (15 minutes) for finished files plus SRT and VTT text
-derived from the export's frozen snapshot. `narriflow_get_clip_timeline` is
-the other: it returns a clip's current edit as an xmeml, FCPXML, or EDL
-timeline with its SRT and a Download Grant for the original source, which
-is too large to zip. Upload grants appear only in App metadata.
+derived from the export's frozen snapshot, and `narriflow_get_editor_package`.
+Upload grants appear only in App metadata.
+
+`narriflow_create_editor_package` prepares one ZIP that holds a finished export
+format as layers for Premiere Pro: the picture, titles, graphics, captions, logo
+and fades as separate layers, the speech, music and sound effects as separate
+tracks, and the original shots. It needs `export.timelines` (Pro and above) and a
+clip of up to 10 minutes, and takes a few minutes. It is not an operation:
+`narriflow_get_editor_package` reports each format's status and percent, and a
+download link once it is ready. The ZIP is available for 24 hours after it is
+ready and can be made again; a link works for up to an hour and never after
+that. A package that expired or was never made is `editor_package_expired`. A
+format has one package, so the tool needs no `clientIdempotencyKey` and stores no
+receipt: asking again returns the same package.
 
 To send exports to a client, `narriflow_create_review_handoff` checks Review
 Round rules and returns a Narriflow link that opens the composer with those

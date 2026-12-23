@@ -17,7 +17,7 @@ import { brandProfileService } from "@narriflow/services/brand-profile.service";
 import { captionedVideoGenerationContext, captionedVideoSettings, clipView, createCaptionedVideo, createClipExport, exportView, generateClips, integrationUploadSessions, listEvents, locateClip, locateExport, projectView, proposeSocialPost, recipesView, recipeView, redeliverCallbacks, requireQueueDeliveryScope, socialAccountsView, submitVideo } from "@narriflow/services/integration-commands";
 import { clipExportService } from "@narriflow/services/clip-export.service";
 import { clipService } from "@narriflow/services/clip.service";
-import { clipTimelineService } from "@narriflow/services/clip-timeline.service";
+import { createEditorPackage, readEditorPackages } from "@narriflow/services/integration-editor-package";
 import { decodeOperationId, encodeOperationId, type OperationStatus } from "@narriflow/services/operation-status";
 import { IntegrationAdmission, operationReadScope, operationWriteScope, type IntegrationPrincipal } from "@narriflow/services/integration-admission";
 import { librarySearchService } from "@narriflow/services/library-search-runtime";
@@ -436,13 +436,6 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       const clip = await locateClip(actor, c.req.valid("param").id);
       return c.json({ clip: clipView(await clipService.getClipReviewFacts(actor, clip.projectId, clip.clipId, { includeTranscriptExcerpt }), webOrigin(), includeTranscriptExcerpt) }, 200);
     })
-    .openapi(route({ method: "get", path: "/clips/{id}/timeline", summary: "Get an editor timeline", tags: ["Clips"],
-      description: "The clip's current edit as a timeline that cuts the original source at the clip's kept ranges, for Premiere Pro (xmeml), Final Cut Pro and DaVinci Resolve (fcpxml), or any editor (edl). Includes the clip's captions as SRT and a private Download Grant (valid 15 minutes) for the original source. Save the source under source.fileName beside the timeline file. Scenes, overlays, and burned-in captions are not timeline layers.",
-      request: { params: schemas.restUuidParam, query: schemas.clipTimelineQuery }, responses: { 200: json(schemas.clipTimelineResultSchema, "Timeline, SRT, and a Download Grant for the source") } }), async (c) => {
-      const actor = requireActor(c);
-      const clip = await locateClip(actor, c.req.valid("param").id);
-      return c.json(await clipTimelineService.export(actor, clip.projectId, clip.clipId, c.req.valid("query").format, { credentialKind: "api_key" }), 200);
-    })
     .openapi(route({ method: "post", path: "/clips/{id}/exports", summary: "Export a clip revision", tags: ["Exports"],
       description: "Exports the exact editor revision in the selected formats. The response reports the resolution and watermark granted, and in `output.reason` why they differ from the request: `plan_limit`, `source_resolution` (4K needs a source video in 4K) or `clip_length` (the clip is too long for 4K).",
       request: { params: schemas.restUuidParam, headers: schemas.restIdempotencyHeaders, ...body(schemas.createExportRequestSchema) },
@@ -467,6 +460,21 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       request: { params: schemas.restUuidParam, query: schemas.exportDownloadQuery }, responses: { 200: json(schemas.exportDownloadResultSchema, "Download Grants") } }), async (c) => {
       const actor = requireActor(c);
       return c.json(await clipExportService.issueDownloadGrants(actor, c.req.valid("param").id, { variantId: c.req.valid("query").variantId, credentialKind: "api_key" }), 200);
+    })
+    .openapi(route({ method: "post", path: "/exports/{id}/editor-package", summary: "Create an editor package", tags: ["Exports"],
+      description: "Prepares one ZIP that holds a finished export format as layers for Premiere Pro: the picture, titles, graphics, captions, logo and fades as separate layers, the speech, music and sound effects as separate tracks, and the original shots. It takes a few minutes. Follow it with GET /exports/{id}/editor-package; it is not an operation. The ZIP is available for 24 hours after it is ready, and can be made again. Needs the Pro plan and a clip of up to 10 minutes. Send variantId when the export has several formats. A format has one package, so sending the request again is safe and returns the same one.",
+      request: { params: schemas.restUuidParam, ...body(schemas.createEditorPackageRequestSchema) },
+      responses: { 202: json(schemas.createdEditorPackageResultSchema, "The package") } }), async (c) => {
+      const input = c.req.valid("json");
+      const actor = requireActor(c);
+      await newMutationGuard(c)();
+      return c.json({ package: await createEditorPackage(actor, { exportId: c.req.valid("param").id, variantId: input.variantId }) }, 202);
+    })
+    .openapi(route({ method: "get", path: "/exports/{id}/editor-package", summary: "Get an editor package", tags: ["Exports"],
+      description: "The editor package of each format that has one, or of `variantId`: its status, its progress from 0 to 100 while preparing, and a private download link once it is ready. A link works for up to an hour and never after the package expires; call again for a new one. A package that expired or was never made is 404 `editor_package_expired`.",
+      request: { params: schemas.restUuidParam, query: schemas.editorPackageQuery }, responses: { 200: json(schemas.editorPackagesResultSchema, "The packages") } }), async (c) => {
+      const actor = requireActor(c);
+      return c.json(await readEditorPackages(actor, { exportId: c.req.valid("param").id, variantId: c.req.valid("query").variantId }, { credentialKind: "api_key" }), 200);
     })
     .openapi(route({ method: "get", path: "/operations/{id}", summary: "Get Operation Status", tags: ["Operations"],
       description: "Follows exactly the work one accepted request started, with per-clip or per-format outcomes.",

@@ -65,7 +65,7 @@ describe("Narriflow MCP 2026-07-28 server", () => {
       "narriflow_list_clips", "narriflow_get_clip", "narriflow_create_clip_export", "narriflow_get_clip_export",
       "narriflow_list_social_accounts", "narriflow_get_publishing_options", "narriflow_prepare_social_post", "narriflow_propose_social_post",
       "narriflow_schedule_social_post", "narriflow_list_social_publications",
-      "narriflow_get_operation", "narriflow_get_export_download", "narriflow_get_clip_timeline", "narriflow_list_brand_profiles", "narriflow_list_recipes",
+      "narriflow_get_operation", "narriflow_get_export_download", "narriflow_create_editor_package", "narriflow_get_editor_package", "narriflow_list_brand_profiles", "narriflow_list_recipes",
       "narriflow_create_review_handoff", "narriflow_list_review_rounds", "narriflow_get_review_round",
       "narriflow_list_events",
     ].sort());
@@ -82,7 +82,7 @@ describe("Narriflow MCP 2026-07-28 server", () => {
         ?.annotations?.destructiveHint,
     ).toBe(true);
     // Connector additions only read; the review handoff creates and sends nothing.
-    for (const name of ["narriflow_get_operation", "narriflow_get_export_download", "narriflow_get_clip_timeline", "narriflow_list_brand_profiles", "narriflow_list_recipes", "narriflow_search_library",
+    for (const name of ["narriflow_get_operation", "narriflow_get_export_download", "narriflow_get_editor_package", "narriflow_list_brand_profiles", "narriflow_list_recipes", "narriflow_search_library",
       "narriflow_create_review_handoff", "narriflow_list_review_rounds", "narriflow_get_review_round", "narriflow_list_events"]) {
       expect(tools.find((tool) => tool.name === name)?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     }
@@ -394,7 +394,8 @@ const toolArguments: Record<Exclude<NarriflowMcpToolName, "narriflow_list_worksp
   narriflow_get_operation: { workspaceId: WORKSPACE_ID, operation: { kind: "intake", id: RESOURCE_ID } },
   narriflow_list_events: { workspaceId: WORKSPACE_ID },
   narriflow_get_export_download: { workspaceId: WORKSPACE_ID, exportId: RESOURCE_ID },
-  narriflow_get_clip_timeline: { workspaceId: WORKSPACE_ID, projectId: RESOURCE_ID, clipId: RESOURCE_ID, format: "edl" },
+  narriflow_create_editor_package: { workspaceId: WORKSPACE_ID, exportId: RESOURCE_ID },
+  narriflow_get_editor_package: { workspaceId: WORKSPACE_ID, exportId: RESOURCE_ID },
   narriflow_list_brand_profiles: { workspaceId: WORKSPACE_ID },
   narriflow_list_recipes: { workspaceId: WORKSPACE_ID },
   narriflow_create_review_handoff: { workspaceId: WORKSPACE_ID, items: [{ exportId: RESOURCE_ID, variantIds: [RESOURCE_ID] }] },
