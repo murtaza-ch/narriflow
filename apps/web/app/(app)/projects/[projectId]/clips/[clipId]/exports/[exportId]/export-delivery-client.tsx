@@ -45,7 +45,9 @@ import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { CLIP_EXPORT_RESOLUTION_LABELS, type ClipExportSnapshot } from "@narriflow/validators";
 import { downloadUrl, saveBlob } from "@/lib/download";
+import { type ExportProgress, reportExportProgress, startExportProgress, tickExportProgress } from "@/lib/export-progress";
 import { formatDateTime, formatDuration, formatFileSize } from "@/lib/format";
+import { DISPLAY_TICK_MS } from "@/lib/progress-estimate";
 import { renderFailureMessage } from "../../../../render-status";
 import { ACTIVE_EXPORT_STATUSES, exportRefreshMs } from "./export-delivery-poll";
 
@@ -61,8 +63,8 @@ type TimelineTarget = (typeof TIMELINE_DOWNLOADS)[number]["format"] | "source";
 /** Older than this, a snapshot read on return to the tab is refreshed. Its file URLs are signed for an hour, or less near retention. */
 const SNAPSHOT_RESUME_AGE_MS = 10 * 60_000;
 
-/** The renderer's percent reaches this when every frame is encoded; checking and saving the file follow. */
-const ENCODED_PERCENT = 90;
+/** Reported once a file is encoded and most of its check is done; the rest of the check and saving it follow. */
+const ALMOST_DONE_PERCENT = 80;
 
 export function exportStatusCopy({ status, variants, progress }: Pick<ClipExportSnapshot, "status" | "variants" | "progress">) {
 	switch (status) {
@@ -84,7 +86,7 @@ export function exportStatusCopy({ status, variants, progress }: Pick<ClipExport
 		case "rendering":
 			return {
 				label: "Rendering",
-				detail: progress >= ENCODED_PERCENT ? "Almost done." : "Rendering your saved version.",
+				detail: progress >= ALMOST_DONE_PERCENT ? "Almost done." : "Rendering your saved version.",
 			};
 		default:
 			return {
@@ -218,6 +220,7 @@ export function ExportDeliveryClient({
 		data.variants.find((variant) => variant.hasAsset) ??
 		data.variants[0];
 	const copy = exportStatusCopy(data);
+	const percent = useExportPercent(data.progress, active);
 	const hasReady = data.variants.some((variant) => variant.hasAsset);
 	// The review composer only lists exports that are fully ready, so a rendering or
 	// partially ready export would open it with nothing picked.
@@ -503,7 +506,7 @@ export function ExportDeliveryClient({
 								<Text fontSize="13px">
 									{data.status === "failed"
 										? "Render failed"
-										: `${copy.label} · ${data.progress}%`}
+										: `${copy.label} · ${percent}%`}
 								</Text>
 							</Flex>
 						)}
@@ -568,7 +571,7 @@ export function ExportDeliveryClient({
 							</Box>
 							{active ? (
 								<Text fontSize="13px" fontVariantNumeric="tabular-nums" color="fg.muted">
-									{data.progress}%
+									{percent}%
 								</Text>
 							) : null}
 						</Flex>
@@ -578,9 +581,9 @@ export function ExportDeliveryClient({
 								aria-label="Export progress"
 								aria-valuemin={0}
 								aria-valuemax={100}
-								aria-valuenow={data.progress}
+								aria-valuenow={percent}
 							>
-								<Progress value={data.progress} />
+								<Progress value={percent} />
 							</Box>
 						) : null}
 						{hasFailed && canEdit ? (
@@ -770,6 +773,30 @@ export function ExportDeliveryClient({
 			</Flex>
 		</Flex>
 	);
+}
+
+/** The whole percent to show while the export renders, moving between the renderer's reports. */
+function useExportPercent(reported: number, active: boolean): number {
+	const progress = useRef<ExportProgress | null>(null);
+	const [shown, setShown] = useState<number | null>(null);
+	useEffect(() => {
+		if (!active) {
+			progress.current = null;
+			setShown(null);
+			return;
+		}
+		const now = Date.now();
+		let current = progress.current ? reportExportProgress(progress.current, reported, now) : startExportProgress(reported, now);
+		const tick = () => {
+			current = tickExportProgress(current, Date.now());
+			progress.current = current;
+			setShown(Math.floor(current.shown));
+		};
+		tick();
+		const timer = setInterval(tick, DISPLAY_TICK_MS);
+		return () => clearInterval(timer);
+	}, [reported, active]);
+	return active ? (shown ?? reported) : reported;
 }
 
 /**

@@ -14,6 +14,7 @@ import {
 	SDR_OUTPUT_COLOR,
 	type BoundCompositionAudioRenderRequest,
 } from "./composition-ffmpeg-adapter";
+import { decodedFrameReader } from "./ffmpeg-progress";
 import {
 	exceedsFullScale,
 	mixPeakMeasureDeadlineMs,
@@ -381,6 +382,8 @@ export async function validateRenderOutput(input: {
 	statFile?: typeof stat;
 	mixPeak?: MixPeakResult | null;
 	captionGlyphsOmitted?: readonly OmittedGlyph[];
+	/** The share of the output decoded so far, 0 to 1. */
+	onDecoded?(share: number): void;
 	diagnose?(event: {
 		accepted: boolean;
 		diagnosticCodes: string[];
@@ -511,6 +514,10 @@ export async function validateRenderOutput(input: {
 			deadlineMs: mixPeakMeasureDeadlineMs(expected.durationSec),
 			captureStdout: true,
 			maxStdoutBytes: 32 * 1024 * 1024,
+			...(input.onDecoded ? { onStdout: decodedFrameReader(
+				video.frameCount ?? expected.durationSec * expected.frameRate.numerator / expected.frameRate.denominator,
+				input.onDecoded,
+			) } : {}),
 		});
 		decoded = decodedStreams(result.stdout.toString("utf8"));
 	} catch (error) {

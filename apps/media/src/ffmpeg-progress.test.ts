@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ffmpegProgressReader } from "./ffmpeg-progress";
+import { decodedFrameReader, ffmpegEncodeProgress, ffmpegProgressReader, outputCheckProgress } from "./ffmpeg-progress";
 import { renderProgressReporter } from "./render-group";
 
 describe("ffmpegProgressReader", () => {
@@ -17,6 +17,25 @@ describe("ffmpegProgressReader", () => {
     for (const duration of [0, Number.NaN, -1]) ffmpegProgressReader(duration, share => shares.push(share))(Buffer.from("out_time_us=1000000\n"));
     expect(shares).toEqual([]);
   });
+});
+
+test("counts decoded video frames, joining split lines and ignoring audio", () => {
+  const shares: number[] = [];
+  const read = decodedFrameReader(4, share => shares.push(share));
+  read(Buffer.from("#tb 0: 1/60\n0,          0,          0,        1,  100, 0x1\n1,          0,          0,     1024, 4096, 0x2\n0"));
+  read(Buffer.from(",          1,          1,        1,  100, 0x3\n0,          2,          2,        1,  100, 0x4\n"));
+  expect(shares).toEqual([0.25, 0.75]);
+});
+
+test("the percent covers the encode and the check of each output, and leaves room to save it", () => {
+  const percents: number[] = [];
+  for (const index of [0, 1]) {
+    ffmpegEncodeProgress({ index, count: 2, durationSec: 10 }, percent => percents.push(percent)).onStdout(Buffer.from("out_time_us=5000000\nout_time_us=10000000\n"));
+    const checked = outputCheckProgress({ index, count: 2 }, percent => percents.push(percent));
+    checked(0.5);
+    checked(1);
+  }
+  expect(percents.map(percent => Math.round(percent * 100) / 100)).toEqual([20, 40, 43.75, 47.5, 70, 90, 93.75, 97.5]);
 });
 
 describe("renderProgressReporter", () => {

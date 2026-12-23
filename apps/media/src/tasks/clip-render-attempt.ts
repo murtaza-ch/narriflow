@@ -104,7 +104,7 @@ import {
 import { classifyRenderObjectKey } from "../render-object-key";
 import { compositionOutputExpectation, validateRenderOutput, type ValidatedRenderResult } from "../render-output-validation";
 import { guardMixPeak, mixPeakMeasureDeadlineMs, type MixPeakResult } from "../render-mix-peak";
-import { ffmpegEncodeProgress } from "../ffmpeg-progress";
+import { ffmpegEncodeProgress, outputCheckProgress } from "../ffmpeg-progress";
 import {
 	type RenderClockAdapter,
 	type RenderWorkspaceAdapter,
@@ -1202,8 +1202,8 @@ async function executeRenderCommandInternal(input: {
 		primary: MixPeakGuardMode;
 	};
 	recordMixPeak?(result: MixPeakResult | null): void;
-	/** This output's place among the attempt's outputs. Its encode reports
-	 *  `(index + encoded share) / count` of the attempt, best-effort. */
+	/** This output's place among the attempt's outputs, for the attempt's
+	 *  percent. Reported best-effort. */
 	encodeProgress?: { index: number; count: number; durationSec: number };
 }): Promise<void> {
 	let captionDiagnostics: readonly string[] = [];
@@ -3699,6 +3699,7 @@ async function renderClipGroup(input: {
 		return files;
 	};
 
+  const reportProgress = requireExecutionContext().reportProgress;
   const validateOutput = (output: PendingRenderOutput, plan: ClipCompositionPlan, audio: BoundCompositionAudioRenderRequest, mixPeak: MixPeakResult | null) => requireExecutionContext().telemetry.measure("validate", "output", () => validateRenderOutput({
     path: output.outputPath,
     expected: compositionOutputExpectation({ plan, targetId: output.clipRenderId, source: probe, audio, hdrAssets: Object.keys(hdrAssets).length > 0 }),
@@ -3707,6 +3708,7 @@ async function renderClipGroup(input: {
     statFile: currentRenderAdapters().workspace.stat,
     mixPeak,
     captionGlyphsOmitted: [...(output.captionWarnings?.omitted.values() ?? [])],
+    onDecoded: outputCheckProgress({ index: outputs.indexOf(output), count: outputs.length }, percent => { reportProgress(percent).catch(() => undefined); }),
     diagnose: (event) => log(event.accepted ? "info" : "error", "clip_render_output_validation", {
       workflowRunId: run.id, clipId: output.clipId, clipRenderId: output.clipRenderId, ...event,
     }),

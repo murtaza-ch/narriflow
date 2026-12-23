@@ -551,6 +551,7 @@ describe("render output admission", () => {
 	});
 	test("caption omissions and final mix peak are first-class measured result fields", async () => {
 		const events: unknown[] = [];
+		const decoded: number[] = [];
 		const mixPeak = {
 			outcome: "within_full_scale" as const,
 			measured: { samplePeak: 0.5, truePeak: 0.5, truePeakDbtp: -6 },
@@ -562,8 +563,10 @@ describe("render output admission", () => {
 			signal,
 			mixPeak,
 			captionGlyphsOmitted: [{ codePoint: 0x378, cueIndex: 2 }],
+			onDecoded: (share) => decoded.push(share),
 			diagnose: (event) => events.push(event),
 		});
+		expect(decoded.at(-1)).toBe(1);
 		expect(result.captionGlyphsOmitted).toEqual([
 			{ codePoint: 0x378, cueIndex: 2 },
 		]);

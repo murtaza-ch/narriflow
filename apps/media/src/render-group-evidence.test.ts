@@ -83,7 +83,7 @@ test("an encode's split progress stdout reaches the bridge through the renderer'
       // Six seconds pass between writes, so each rise is due.
       onStdout: chunk => { clock += 6_000; setSystemTime(new Date(clock)); progress.onStdout(chunk); } });
     for (let i = 0; i < 50 && bodies.length < 2; i++) await Bun.sleep(10);
-    expect(bodies).toEqual([["/bridge/progress", { progress: 30 }], ["/bridge/progress", { progress: 70 }]]);
+    expect(bodies).toEqual([["/bridge/progress", { progress: 24 }], ["/bridge/progress", { progress: 56 }]]);
     control.close();
   } finally { bridge.stop(true); await rm(work, { recursive: true, force: true }); }
 });

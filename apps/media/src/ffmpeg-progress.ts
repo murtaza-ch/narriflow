@@ -15,13 +15,39 @@ export function ffmpegProgressReader(durationSec: number, report: (share: number
   };
 }
 
+/** An output's percent once it is encoded, and once it is checked; saving it is the rest.
+ *  Measured on an 85 s 4K export: 229 s, 50 s and 23 s. */
+const ENCODED = 80;
+const CHECKED = 95;
+
+/** An output's place among the attempt's assigned outputs. */
+export interface OutputPlace { index: number; count: number }
+
+const attemptPercent = ({ index, count }: OutputPlace, percent: number) => (100 * index + percent) / count;
+
 /** What an encode adds to report its percent: FFmpeg's `-progress pipe:1`
  *  stream, which only writes key=value lines to a stdout no encode here uses,
- *  and its reader. `index` and `count` place this output among the attempt's
- *  assigned outputs, so the percent is `(index + encoded share) / count`. */
-export function ffmpegEncodeProgress(progress: { index: number; count: number; durationSec: number }, report: (percent: number) => void) {
+ *  and its reader. */
+export function ffmpegEncodeProgress(progress: OutputPlace & { durationSec: number }, report: (percent: number) => void) {
   return {
     args: (args: readonly string[]) => ["-progress", "pipe:1", ...args],
-    onStdout: ffmpegProgressReader(progress.durationSec, share => report(100 * (progress.index + share) / progress.count)),
+    onStdout: ffmpegProgressReader(progress.durationSec, share => report(attemptPercent(progress, ENCODED * share))),
+  };
+}
+
+/** Continues the percent through the output's check, from the share of it decoded so far. */
+export function outputCheckProgress(place: OutputPlace, report: (percent: number) => void): (share: number) => void {
+  return share => report(attemptPercent(place, ENCODED + (CHECKED - ENCODED) * share));
+}
+
+/** Counts the decoded video frames in a `framecrc` stream (one `0, ...` line
+ *  each) while it is written, and reports their share of `frames` (0 to 1). */
+export function decodedFrameReader(frames: number, report: (share: number) => void): (chunk: Buffer) => void {
+  let pending = "", seen = 0;
+  return (chunk) => {
+    const lines = (pending + chunk.toString("latin1")).split("\n");
+    pending = lines.pop() ?? "";
+    seen += lines.filter(line => line.startsWith("0,")).length;
+    if (frames > 0) report(Math.min(1, seen / frames));
   };
 }
