@@ -37,11 +37,11 @@ test("native preparation produces a validated preview, peaks and layout evidence
     const previous = Object.fromEntries(Object.keys(overrides).map(name => [name, process.env[name]]));
     Object.assign(process.env, overrides);
     try {
-    const calls = { multi: 0, pip: 0, cuts: 0 };
+    const calls = { multi: 0, pip: 0 };
     const output = await prepareClip({ input, sourcePath: `http://127.0.0.1:${server.port}/original`, work, previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: worker, config: parseRenderConfig({}), signal,
-      detectors: { detectMultiFacePath: async () => { calls.multi++; return { samples: [] }; }, detectPipPath: async () => { calls.pip++; return { movingPxFrac: 0, insufficientSamples: false, candidates: [] }; }, detectSceneCuts: async () => { calls.cuts++; return []; } } });
+      detectors: { detectMultiFacePath: async () => { calls.multi++; return { samples: [] }; }, detectPipPath: async () => { calls.pip++; return { movingPxFrac: 0, insufficientSamples: false, candidates: [] }; } } });
     expect((await stat(output.previewPath)).size).toBeGreaterThan(1000);
-    expect(Object.keys(output.phaseMs).sort()).toEqual(["multiFaces", "peaks", "pip", "preview", "probe", "sceneCuts"]);
+    expect(Object.keys(output.phaseMs).sort()).toEqual(["multiFaces", "peaks", "pip", "preview", "probe"]);
     expect(Object.values(output.phaseMs).every(value => Number.isInteger(value) && value >= 0)).toBe(true);
     expect(output.peaksPath).not.toBeNull();
     expect(isClipPreviewPeaks(JSON.parse(await readFile(output.peaksPath!, "utf8")))).toBe(true);
@@ -55,7 +55,7 @@ test("native preparation produces a validated preview, peaks and layout evidence
     foreign.bindingHash = await clipPreparationBinding(foreign);
     await expect(prepareClip({ input: foreign, sourcePath: "/missing-source", work, previewArtifactId: result.preview.artifactId,
       peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: worker, config: parseRenderConfig({}), signal })).rejects.toThrow("clip_preparation_engine_invalid");
-    expect(calls).toEqual({ multi: 1, pip: 1, cuts: 1 });
+    expect(calls).toEqual({ multi: 1, pip: 1 });
     } finally { for (const [name,value] of Object.entries(previous)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } }
     } finally { server.stop(true); }
   });
@@ -90,9 +90,9 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       return new Response(Bun.file(sourcePath).slice(start,end+1), { status: range ? 206 : 200,
         headers: { "Content-Length": String(end-start+1), "Accept-Ranges": "bytes", ETag: '"source"', ...(range ? { "Content-Range": `bytes ${start}-${end}/${raw.source.byteLength}` } : {}) } });
     } });
-    // One person on screen for the whole padded window (6..24 s of the source), cut at 15 s.
+    // One person on screen for the whole padded window (6..24 s of the source).
     const seenFaces = { detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => ({ t: index * 0.25, faces: [{ cx: 0.5, cy: 0.4, w: 0.1, h: 0.2, score: 0.95 }], seams: [] })) }),
-      detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [9] };
+      detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }) };
     try {
       const output = await prepareClip({ input, sourcePath: `http://127.0.0.1:${server.port}/original`, work,
         previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99",
@@ -122,7 +122,7 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       const said = (speakerLabel: string, index: number, startSec: number, endSec: number) => ({ index, speaker: index, speakerLabel, startSec, endSec, text: "w", confidence: 1,
         words: [{ word: "w", startSec, endSec, confidence: 1 }] });
       const talking = (t: number) => t >= 4 && t < 14; // A speaks 10..20 s of the source
-      const twoPeople = { ...seenFaces, detectSceneCuts: async () => [], detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => {
+      const twoPeople = { ...seenFaces, detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => {
         const t = index * 0.25;
         return { t, faces: [{ cx: 0.3, cy: 0.4, w: 0.225, h: 0.3, score: 0.99, m: talking(t) ? 0.08 : 0.02, fm: 0.03 }, { cx: 0.75, cy: 0.4, w: 0.113, h: 0.15, score: 0.99, m: talking(t) ? 0.02 : 0.08, fm: 0.03 }], seams: [] };
       }) }) };
@@ -147,12 +147,14 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
 
 test("a source with a short audio stream, an early video end or an audio hole still prepares, and its encode deadline scales with the work", async () => {
   await worker.withScratchDirectory("preparation-imperfect-", async work => {
-    const signal = new AbortController().signal, deadlines: number[] = [];
+    const signal = new AbortController().signal, deadlines: number[] = [], stdoutCaps: unknown[] = [];
     const counted = { ...worker, inspectMedia: worker.inspectMedia.bind(worker), withScratchDirectory: worker.withScratchDirectory.bind(worker),
-      execute: async (request: Parameters<typeof worker.execute>[0]) => { if (request.args.includes("libx264")) deadlines.push(request.deadlineMs); return worker.execute(request); } };
+      execute: async (request: Parameters<typeof worker.execute>[0]) => { if (request.args.includes("libx264")) { deadlines.push(request.deadlineMs); stdoutCaps.push(request.captureStdout && request.maxStdoutBytes); } return worker.execute(request); } };
     const sources: Array<[string, string[]]> = [["short", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=60:d=4", "-f", "lavfi", "-i", "sine=sample_rate=48000:d=3.94"]],
       ["early", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3", "-f", "lavfi", "-i", "sine=sample_rate=48000:d=4"]],
-      ["hole", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=sample_rate=48000:d=4", "-af", "aselect='not(between(t,2,2.5))'"]]];
+      ["hole", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=sample_rate=48000:d=4", "-af", "aselect='not(between(t,2,2.5))'"]],
+      ["cut", ["-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=2[out0];testsrc2=s=320x180:r=30:d=2[out1]", "-f", "lavfi", "-i", "sine=sample_rate=48000:d=4", "-filter_complex", "[0:v:0][0:v:1]concat=n=2:v=1:a=0"]]];
+    const onePerson = Array.from({ length: 16 }, (_, index) => ({ t: index * 0.25, faces: [{ cx: index < 8 ? 0.3 : 0.7, cy: 0.4, w: 0.1, h: 0.2, score: 0.95 }], seams: [] }));
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
       const file = Bun.file(join(work, new URL(request.url).pathname.slice(1))), range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("Range") ?? "");
       const start = range ? Number(range[1]) : 0, end = range?.[2] ? Number(range[2]) : file.size-1;
@@ -171,12 +173,15 @@ test("a source with a short audio stream, an early video end or an audio hole st
           sourceProbe: probe.sourceProbe, window: windowOf(documents.cases["solo-auto-vertical"].document, "fixture", probe.sourceProbe.durationSec), speech: [], audiogramColor: null });
         const output = await prepareClip({ input: clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) }), sourcePath: `http://127.0.0.1:${server.port}/${name}.mp4`, work: directory,
           previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: counted, config: parseRenderConfig({ WORKER_RENDER_DEADLINE_FACTOR: "100" }), signal,
-          detectors: { detectMultiFacePath: async () => ({ samples: [] }), detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [] } });
+          detectors: { detectMultiFacePath: async () => ({ samples: name === "cut" ? onePerson : [] }), detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }) } });
         expect((await stat(output.previewPath)).size).toBeGreaterThan(1000);
+        // The camera cut read while the preview was made splits the layout, halfway between the two frames beside it.
+        if (name === "cut") expect((output.result.layout as { scenes: { startSec: number }[] }).scenes.map(scene => scene.startSec)).toEqual([0, expect.closeTo(2 - 0.5 / 30, 3)]);
         expect(output.result.preview.durationSec).toBe(4);
       }
       // renderEncodeDeadlineMs: 4 s of source x factor 100, over the 300 s floor.
-      expect(deadlines).toEqual([400_000, 400_000, 400_000]);
+      expect(deadlines).toEqual([400_000, 400_000, 400_000, 400_000]);
+      expect(stdoutCaps).toEqual(Array(4).fill(64 * 1024 * 1024));
     } finally { server.stop(true); }
   });
 }, 60000);

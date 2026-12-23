@@ -14,11 +14,12 @@ export const DEFAULT_PREVIEW_PEAKS_PER_SEC = 20;
 export const DEFAULT_CLIP_PREVIEW_PADDING_SEC = DEFAULT_PREVIEW_PADDING_SEC;
 
 export const CLIP_PREPARATION_POLICY = Object.freeze({
-  version: 12,
+  version: 13,
   sourceTiming: "clip-render-timing-v1",
   preview: Object.freeze({ paddingSec: DEFAULT_PREVIEW_PADDING_SEC, maxHeight: DEFAULT_PREVIEW_MAX_HEIGHT,
     videoClock: "source-frame-grid-v1",
-    threadPolicy: "render-4cpu-v1", decoderThreads: 4, filterThreads: 4,
+    // Decoding is most of the work, and its picture does not depend on the thread count.
+    threadPolicy: "render-4cpu-v1", decoderThreads: 8, filterThreads: 4,
     x264Preset: DEFAULT_PREVIEW_X264_PRESET, x264Crf: DEFAULT_PREVIEW_X264_CRF,
     audioBitrate: DEFAULT_PREVIEW_AUDIO_BITRATE, x264Threads: DEFAULT_PREVIEW_X264_THREADS }),
   peaks: Object.freeze({ sampleRateHz: DEFAULT_PEAKS_PCM_SAMPLE_RATE_HZ, peaksPerSec: DEFAULT_PREVIEW_PEAKS_PER_SEC,

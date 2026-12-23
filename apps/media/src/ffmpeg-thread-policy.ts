@@ -10,7 +10,7 @@ export const RENDER_FFMPEG_THREAD_POLICY = Object.freeze({
 
 /** Bound execution without changing the composition compiler's command.
  * Existing stricter limits, such as two-thread native probes, remain in force. */
-export function renderFfmpegArgs(input: readonly string[]): string[] {
+export function renderFfmpegArgs(input: readonly string[], decoderThreads: number = RENDER_FFMPEG_THREAD_POLICY.decoderThreads): string[] {
   if (!input.includes("-i")) return [...input];
   const policy = RENDER_FFMPEG_THREAD_POLICY;
   function configured(args: readonly string[], flag: (value: string) => boolean, maximum: number): boolean {
@@ -33,7 +33,7 @@ export function renderFfmpegArgs(input: readonly string[]): string[] {
     if (input[index] !== "-i") continue;
     const segment = input.slice(cursor, index);
     output.push(...segment);
-    if (!configured(segment, codecThreads, policy.decoderThreads)) output.push("-threads", String(policy.decoderThreads));
+    if (!configured(segment, codecThreads, decoderThreads)) output.push("-threads", String(decoderThreads));
     output.push(input[index]!, input[index + 1]!);
     cursor = index + 2;
     index++;

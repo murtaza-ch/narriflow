@@ -2,6 +2,7 @@ from contextlib import redirect_stderr
 import http.client
 from io import StringIO
 import json
+import random
 import socket
 import threading
 import time
@@ -10,6 +11,7 @@ import unittest
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from narriflow_media.control import ExecutionControlError
 from narriflow_media.multipart import MultipartTransferError, SignedHttpTransport, TransferResponse
 from narriflow_media.source_server import ScopedSourceServer
 
@@ -336,6 +338,112 @@ class SourceServerTests(unittest.TestCase):
             self.assertLessEqual(server.bytes_transferred,512*1024)
             before=server.bytes_transferred;time.sleep(.1)
             self.assertEqual(server.bytes_transferred,before)
+
+    def slow_transport(self, data, delay=.02):
+        """Storage that answers after a delay and records how many requests were open at once."""
+        class SlowTransport(Transport):
+            open=0;most=0
+            async def request(self, *args):
+                with lock:self.open+=1;self.most=max(self.most,self.open)
+                try:
+                    time.sleep(delay)
+                    return await super().request(*args)
+                finally:
+                    with lock:self.open-=1
+        lock=threading.Lock()
+        return SlowTransport(data)
+
+    def test_a_reader_that_reads_on_gets_its_bytes_in_order_from_eight_reads_at_a_time(self):
+        data=random.Random(1).randbytes(24*1024**2+12345);source,session,_=self.fixture(data);transport=self.slow_transport(data)
+        with ScopedSourceServer(session,[source],transport=transport) as server:
+            server.allow_reads()
+            status,_,body=self.get(server,range=f'bytes=7-{len(data)-1}')
+            self.assertEqual((status,body==data[7:]),(206,True))
+            # Every byte is read from storage once.
+            self.assertEqual(server.bytes_transferred,len(data)-7)
+        self.assertEqual(transport.most,8)
+
+    def test_a_reader_that_stops_midway_wastes_at_most_the_chunks_read_ahead(self):
+        data=bytes(64*1024**2);source,session,_=self.fixture(data);transport=self.slow_transport(data,.002)
+        with ScopedSourceServer(session,[source],transport=transport) as server:
+            server.allow_reads()
+            connection=http.client.HTTPConnection('127.0.0.1',server.port,timeout=3)
+            connection.request('GET',server.path('original'),headers={'Range':'bytes=0-'})
+            response=connection.getresponse();self.assertEqual(len(response.read(4*1024**2)),4*1024**2)
+            response.close();connection.close();time.sleep(.3)
+            # Read, one chunk being sent, eight ahead, and what the loopback sockets hold.
+            self.assertLessEqual(server.bytes_transferred,15*1024**2)
+            before=server.bytes_transferred;time.sleep(.1)
+            self.assertEqual(server.bytes_transferred,before)
+            self.assertEqual(self.get(server)[2],data[7:27])
+
+    def test_a_read_ahead_that_storage_refuses_ends_the_answer_after_the_good_bytes(self):
+        data=random.Random(2).randbytes(8*1024**2);source,session,transport=self.fixture(data);original=transport.request
+        async def request(grant,method,body,headers,maximum,cancelled):
+            start=int(headers['range'][6:].split('-')[0])
+            if refused and start>5*1024**2:return TransferResponse(503,{},b'')
+            return await original(grant,method,body,headers,maximum,cancelled)
+        transport.request=request;refused=True
+        with ScopedSourceServer(session,[source],transport=transport) as server:
+            server.allow_reads()
+            connection=http.client.HTTPConnection('127.0.0.1',server.port,timeout=3)
+            connection.request('GET',server.path('original'),headers={'Range':'bytes=0-'})
+            with self.assertRaises(http.client.IncompleteRead) as failure:connection.getresponse().read()
+            connection.close();good=failure.exception.partial
+            self.assertEqual(good,data[:len(good)]);self.assertGreater(len(good),4*1024**2);self.assertLess(len(good),7*1024**2)
+            # Busy storage is not a changed source: a reader that reconnects gets the rest.
+            self.assertFalse(session.cancel_event.is_set());refused=False
+            self.assertEqual(self.get(server,range=f'bytes={len(good)}-')[2],data[len(good):])
+
+    def test_a_reader_left_waiting_on_stalled_storage_does_not_hold_up_another_reader(self):
+        data=random.Random(3).randbytes(32*1024**2);source,session,transport=self.fixture(data);original=transport.request;release=threading.Event()
+        async def request(grant,method,body,headers,maximum,cancelled):
+            # Storage answers nothing for the first reader's part of the file until the test ends.
+            if 2*1024**2<=int(headers['range'][6:].split('-')[0])<16*1024**2:release.wait(10)
+            return await original(grant,method,body,headers,maximum,cancelled)
+        transport.request=request
+        with ScopedSourceServer(session,[source],transport=transport) as server:
+            server.allow_reads()
+            stalled=http.client.HTTPConnection('127.0.0.1',server.port,timeout=3)
+            stalled.request('GET',server.path('original'),headers={'Range':'bytes=0-'});stalled.getresponse().read(1024**2)
+            started=time.monotonic()
+            self.assertEqual(self.get(server,range=f'bytes={16*1024**2}-')[2],data[16*1024**2:])
+            self.assertLess(time.monotonic()-started,2)
+            release.set();stalled.close()
+
+    def test_a_read_ahead_that_fails_after_its_reader_left_is_not_repeated(self):
+        data=bytes(32*1024**2);source,session,transport=self.fixture(data);original=transport.request;release=threading.Event();asked=[]
+        async def request(grant,method,body,headers,maximum,cancelled):
+            start=int(headers['range'][6:].split('-')[0])
+            if start>=2*1024**2:
+                asked.append(start);release.wait(5);raise MultipartTransferError('multipart_transport_failed',network=True)
+            return await original(grant,method,body,headers,maximum,cancelled)
+        transport.request=request
+        with ScopedSourceServer(session,[source],transport=transport) as server:
+            server.allow_reads()
+            left=threading.Event();first=1024**2
+            ahead=[threading.Thread(target=lambda start:self.assertRaises(ExecutionControlError,server._read_ahead,server._sources['original'],start,start+first-1,left),args=(index*first,)) for index in range(2,10)]
+            for read in ahead:read.start()
+            deadline=time.monotonic()+3
+            while len(asked)<8 and time.monotonic()<deadline:time.sleep(.01)
+            left.set();release.set()
+            for read in ahead:read.join(3)
+            self.assertEqual(sorted(asked),[index*first for index in range(2,10)])
+        # Bytes nobody waits for say nothing about storage.
+        self.assertFalse(session.transport_faulted)
+
+    def test_a_server_that_stops_while_reads_are_ahead_ends_quietly_and_asks_for_nothing_more(self):
+        data=bytes(64*1024**2);source,session,_=self.fixture(data);transport=self.slow_transport(data,.05);logs=StringIO()
+        with redirect_stderr(logs):
+            with ScopedSourceServer(session,[source],transport=transport) as server:
+                server.allow_reads()
+                connection=http.client.HTTPConnection('127.0.0.1',server.port,timeout=3)
+                connection.request('GET',server.path('original'),headers={'Range':'bytes=0-'})
+                response=connection.getresponse();response.read(2*1024**2);started=time.monotonic()
+            self.assertLess(time.monotonic()-started,1.5)
+            response.close();connection.close();time.sleep(.2);requests=len(transport.requests);time.sleep(.2)
+        self.assertEqual(len(transport.requests),requests)
+        self.assertEqual(logs.getvalue(),'')
 
     def test_a_ten_gib_source_has_a_bounded_cache_that_evicts_bytes_without_changing_output(self):
         class VirtualData:

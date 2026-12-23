@@ -18,18 +18,15 @@ export interface LayoutDetectionInput {
   sourcePath: string;
   startSec: number;
   durationSec: number;
-  /** Scene cuts only: the constant rate a variable-rate source is normalized to. The detector reads it on the source frame grid. */
-  frameRate?: { numerator: number; denominator: number };
   logContext?: Record<string, unknown>;
 }
 
 export type PipDetectionResult = ScenePipDetection;
 
-/** The three detectors scene evidence reads. Null = the detector saw nothing usable. */
+/** The detectors scene evidence reads. Null = the detector saw nothing usable. */
 export interface LayoutEvidenceDetectors {
   detectMultiFacePath(input: LayoutDetectionInput): Promise<{ samples: MultiFaceSample[] } | null>;
   detectPipPath(input: LayoutDetectionInput): Promise<PipDetectionResult | null>;
-  detectSceneCuts(input: LayoutDetectionInput): Promise<number[]>;
 }
 
 /** Detector coordinates are normalized against the analysed frame; the
@@ -42,8 +39,8 @@ export interface AnalyzeLayoutEvidenceInput {
   range: { startSec: number; endSec: number };
   /** Local media covering the whole range from its first frame: faces and PiP are read from it. */
   segment: { path: string; durationSec: number };
-  /** Camera cuts use the original video clock, never a retimed proxy. A variable-rate source carries its constant rate: cuts are read on the same frame grid the renderer uses. */
-  sceneSource: { path: string; frameRate?: { numerator: number; denominator: number } };
+  /** Camera cuts in seconds from the range's start, read from the original's own frames (`sceneScoreFilter`), never from a retimed proxy. */
+  sceneCuts: readonly number[];
   pipMotionThreshold: number;
   signal: AbortSignal;
   now(): number;
@@ -55,10 +52,9 @@ export interface AnalyzeLayoutEvidenceInput {
 export const LAYOUT_EVIDENCE_ATTEMPTS = 3;
 
 /**
- * Runs the multi-face, PiP and scene-cut detectors over one source range and
- * returns the `Clip.layoutEvidence` envelope in source seconds, or a typed
- * failure the plan degrades from (one Fill scene with a `layout_<reason>`
- * notice). The result depends on the source, the range and the engine only,
+ * Runs the multi-face and PiP detectors over one source range and returns the
+ * `Clip.layoutEvidence` envelope in source seconds, or a typed failure the plan
+ * degrades from (one Fill scene with a `layout_<reason>` notice). The result depends on the source, the range and the engine only,
  * so two clips differing only in trim or cuts get the same envelope.
  *
  * Detection that cannot speak for the clip gives `detection_unavailable`.
@@ -97,7 +93,7 @@ export async function analyzeLayoutEvidence(
   if (!detected) return failure("analysis_unavailable");
   const evidence = buildSceneEvidence({
     samples: detected.faces?.samples ?? [],
-    sceneCuts: [...new Set(detected.sceneCuts)].sort((a, b) => a - b),
+    sceneCuts: [...new Set(input.sceneCuts)].sort((a, b) => a - b),
     words: speechWordsFromUtterances(clip.utterances, input.range.startSec, input.range.endSec),
     durationSec: rangeDurationSec,
     originSec: input.range.startSec,
@@ -119,7 +115,6 @@ export async function analyzeLayoutEvidence(
 type Detected = {
   faces: { samples: MultiFaceSample[] } | null;
   pip: PipDetectionResult | null;
-  sceneCuts: number[];
 };
 
 /** Null once every attempt failed transiently. */
@@ -133,16 +128,15 @@ async function detectWithRetries(
   for (let attempt = 1; attempt <= LAYOUT_EVIDENCE_ATTEMPTS; attempt++) {
     signal.throwIfAborted();
     // Drain every detector before retrying, including ones ignoring abort.
-    const [faces, pip, sceneCuts] = await Promise.allSettled([
+    const [faces, pip] = await Promise.allSettled([
       detectors.detectMultiFacePath({ sourcePath: input.segment.path, ...window }),
       detectors.detectPipPath({ sourcePath: input.segment.path, ...window }),
-      detectors.detectSceneCuts({ sourcePath: input.sceneSource.path, ...window, startSec: input.range.startSec, ...(input.sceneSource.frameRate ? { frameRate: input.sceneSource.frameRate } : {}) }),
     ]);
     signal.throwIfAborted();
-    if (faces.status === "fulfilled" && pip.status === "fulfilled" && sceneCuts.status === "fulfilled") {
-      return { faces: faces.value, pip: pip.value, sceneCuts: sceneCuts.value };
+    if (faces.status === "fulfilled" && pip.status === "fulfilled") {
+      return { faces: faces.value, pip: pip.value };
     }
-    for (const result of [faces, pip, sceneCuts]) {
+    for (const result of [faces, pip]) {
       if (result.status === "rejected" && settlesPreparation(result.reason)) throw result.reason;
     }
     if (attempt < LAYOUT_EVIDENCE_ATTEMPTS) {

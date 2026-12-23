@@ -20,7 +20,7 @@ function input(overrides: Partial<AnalyzeLayoutEvidenceInput> = {}): AnalyzeLayo
     // The clip plays source 10..20; the preview proxy pads it by 4 s each side.
     range: { startSec: 6, endSec: 24 },
     segment: { path: "proxy.mp4", durationSec: 18 },
-    sceneSource: { path: "original.mp4" },
+    sceneCuts: [9],
     pipMotionThreshold: 0.12,
     signal: new AbortController().signal,
     now: () => 1_700_000_000_000,
@@ -30,11 +30,10 @@ function input(overrides: Partial<AnalyzeLayoutEvidenceInput> = {}): AnalyzeLayo
 }
 
 function detectors(overrides: Partial<LayoutEvidenceDetectors> = {}) {
-  const requests: Record<string, LayoutDetectionInput[]> = { faces: [], pip: [], cuts: [] };
+  const requests: Record<string, LayoutDetectionInput[]> = { faces: [], pip: [] };
   const value: LayoutEvidenceDetectors = {
     detectMultiFacePath: async (request) => { requests.faces!.push(request); return { samples: twoShot }; },
     detectPipPath: async (request) => { requests.pip!.push(request); return { movingPxFrac: 0.8, insufficientSamples: false, candidates: [] }; },
-    detectSceneCuts: async (request) => { requests.cuts!.push(request); return [9]; },
     ...overrides,
   };
   return { value, requests };
@@ -46,7 +45,7 @@ function evidence(outcome: Awaited<ReturnType<typeof analyzeLayoutEvidence>>): C
 }
 
 describe("analyzeLayoutEvidence", () => {
-  test("builds the envelope from one pass of the three detectors", async () => {
+  test("builds the envelope from the scene cuts and one pass of both detectors", async () => {
     const d = detectors();
     const result = evidence(await analyzeLayoutEvidence(input(), d.value));
     expect(result).toMatchObject({
@@ -56,10 +55,9 @@ describe("analyzeLayoutEvidence", () => {
     });
     // Scenes are absolute source seconds over the whole padded range.
     expect(result.scenes.map((scene) => [scene.startSec, scene.endSec, scene.subjects.length])).toEqual([[6, 15, 2], [15, 24, 2]]);
-    // Faces and PiP read the whole proxy; cuts read the original's clock from the range start.
+    // Faces and PiP read the whole proxy.
     expect(d.requests.faces).toEqual([{ sourcePath: "proxy.mp4", startSec: 0, durationSec: 18, logContext: { clipId: "clip-1" } }]);
     expect(d.requests.pip).toEqual(d.requests.faces);
-    expect(d.requests.cuts).toEqual([{ sourcePath: "original.mp4", startSec: 6, durationSec: 18, logContext: { clipId: "clip-1" } }]);
   });
 
   test("records the original source dimensions whatever frame the detector analysed", async () => {
@@ -104,10 +102,10 @@ describe("analyzeLayoutEvidence", () => {
     });
     const clipOnly = [said("A", 1, 10, 20)];
     const wholeRange = [said("B", 0, 6, 10), said("A", 1, 10, 20), said("B", 2, 20, 24)];
-    const detect = detectors({ detectMultiFacePath: async () => ({ samples }), detectPipPath: async () => null, detectSceneCuts: async () => [] }).value;
+    const detect = detectors({ detectMultiFacePath: async () => ({ samples }), detectPipPath: async () => null }).value;
     // Speech share orders Split's tiles and picks the primary subject; it never chooses the layout kind (ADR 0027).
     const sharesFor = async (utterances: typeof wholeRange) => {
-      const result = evidence(await analyzeLayoutEvidence(input({ clip: { id: "clip-1", utterances: utterances as never } }), detect));
+      const result = evidence(await analyzeLayoutEvidence(input({ sceneCuts: [], clip: { id: "clip-1", utterances: utterances as never } }), detect));
       return result.scenes[0]!.subjects.map((subject) => subject.speechShare);
     };
     // The clip's own slice would make the left person the only speaker.
@@ -148,7 +146,7 @@ describe("analyzeLayoutEvidence", () => {
 
   test("transient failures on every attempt record analysis_unavailable", async () => {
     let calls = 0;
-    const result = await analyzeLayoutEvidence(input(), detectors({ detectSceneCuts: async () => {
+    const result = await analyzeLayoutEvidence(input(), detectors({ detectPipPath: async () => {
       calls += 1;
       throw new WorkflowFailure("analysis_input_unavailable", "retryable", "unreadable");
     } }).value);
@@ -175,6 +173,6 @@ describe("analyzeLayoutEvidence", () => {
   test("cancellation stops before publishing", async () => {
     const controller = new AbortController();
     const reason = new Error("claim lost");
-    await expect(analyzeLayoutEvidence(input({ signal: controller.signal }), detectors({ detectSceneCuts: async () => { controller.abort(reason); return []; } }).value)).rejects.toBe(reason);
+    await expect(analyzeLayoutEvidence(input({ signal: controller.signal }), detectors({ detectPipPath: async () => { controller.abort(reason); return null; } }).value)).rejects.toBe(reason);
   });
 });

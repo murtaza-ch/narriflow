@@ -1,3 +1,26 @@
+import { sourceFrameGridFilter, type GridFrameRate } from "../source-frame-grid";
+
+/** Every frame's score is about 75 bytes: the worker's 64 MiB cap holds hours of 60 fps footage. */
+export const SCENE_SCORE_MAX_STDOUT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The filter that prints every frame's scene score to stdout, on the source's
+ * own pictures. Boundary times are seconds from the window start, on the
+ * source's true frame clock: FFmpeg shifts every frame by exactly the seek, so
+ * the window start plus a time is source time whatever the first decoded
+ * frame's own timestamp is. Each boundary is the midpoint between the last
+ * frame of the old shot and the first frame of the new one (`setpts` sees the
+ * previous frame as `PREV_INPTS`), the tolerant point for any later seek.
+ * A variable-rate source (`gridRate`) is first put on the one frame grid the
+ * renderer and the preview use (`sourceFrameGridFilter`), so "adjacent frames"
+ * are adjacent grid slots and a boundary splits every consumer's frames alike.
+ * Its input starts at a keyframe, so `trim` ends the window.
+ */
+export function sceneScoreFilter(window: { startSec: number; durationSec: number; gridRate?: GridFrameRate | null }): string {
+  const grid = window.gridRate ? `${sourceFrameGridFilter(window.gridRate, window.startSec)},trim=end=${window.durationSec},` : "";
+  return `${grid}settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',scale=320:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=-`;
+}
+
 /** One frame's ffmpeg `scene` score against the frame before it. `timeSec` is
  * the frame's boundary time (the midpoint after the previous frame). */
 export interface SceneScore {

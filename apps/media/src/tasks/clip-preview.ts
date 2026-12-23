@@ -7,6 +7,7 @@ import { executorProcessFailure } from "../worker-process";
 import { SDR_OUTPUT_COLOR } from "../composition-ffmpeg-adapter";
 import { hdrColorOf, hdrToSdrChain, type HdrColor } from "../hdr-to-sdr";
 import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "../source-frame-grid";
+import { SCENE_SCORE_MAX_STDOUT_BYTES, sceneScoreFilter } from "./scene-cuts";
 import { passthroughColor, validateRenderOutput, type RenderOutputExpectation } from "../render-output-validation";
 import { standardFrameRate, type FrameRate } from "@narriflow/validators";
 import type { ClipPreviewPeaks } from "@narriflow/services";
@@ -233,6 +234,9 @@ export function buildClipPreviewArgs(params: {
   /** An HDR source's reading (`hdrColorOf`). Its proxy gets the export's conversion
    *  to BT.709, after the downscale: the same colours for a fraction of the time. */
   hdr?: HdrColor | null;
+  /** Also prints every source frame's scene score to stdout (`sceneScoreFilter`),
+   *  from the same decode: decoding is most of a 4K source's preparation. */
+  sceneScores?: boolean;
   x264Preset?: string;
   x264Crf?: string;
   audioBitrate?: string;
@@ -250,6 +254,10 @@ export function buildClipPreviewArgs(params: {
   // (`sourceFrameGridInputArgs`). Audio keeps the exact seek.
   const gridVideo = Boolean(params.frameRate && params.variableClock);
   const windowArgs = ["-ss", String(params.windowStartSec), "-t", String(params.windowDurationSec), "-i", params.sourcePath];
+  const previewFilter = params.frameRate
+    ? `${scaleFilter},${params.variableClock ? sourceFrameGridFilter(params.frameRate, params.windowStartSec) : `fps=${params.frameRate.numerator}/${params.frameRate.denominator}:start_time=0`}`
+    : scaleFilter;
+  const videoInput = gridVideo && params.hasAudio ? "1:v:0" : "0:v:0";
   const args = [
     "-y",
     ...(gridVideo
@@ -261,12 +269,15 @@ export function buildClipPreviewArgs(params: {
           params.sourcePath,
         ]
       : [...HTTP_SOURCE_ARGS, ...windowArgs]),
-    "-vf",
-    params.frameRate
-      ? `${scaleFilter},${params.variableClock ? sourceFrameGridFilter(params.frameRate, params.windowStartSec) : `fps=${params.frameRate.numerator}/${params.frameRate.denominator}:start_time=0`}`
-      : scaleFilter,
-    "-map",
-    gridVideo && params.hasAudio ? "1:v:0" : "0:v:0",
+    ...(params.sceneScores
+      ? [
+          "-filter_complex",
+          `[${videoInput}]split=2[picture][frames];[picture]${previewFilter}[preview];` +
+            `[frames]${sceneScoreFilter({ startSec: params.windowStartSec, durationSec: params.windowDurationSec, gridRate: gridVideo ? params.frameRate : null })}[scores]`,
+          "-map",
+          "[preview]",
+        ]
+      : ["-vf", previewFilter, "-map", videoInput]),
     "-c:v",
     "libx264",
     "-preset",
@@ -310,6 +321,7 @@ export function buildClipPreviewArgs(params: {
     "1024",
     params.outputPath,
   );
+  if (params.sceneScores) args.push("-map", "[scores]", "-f", "null", "-");
 
   return args;
 }
@@ -649,6 +661,8 @@ export async function encodeAndValidateClipPreview(params: {
   deadlineMs: number;
   diagnose?: Parameters<typeof validateRenderOutput>[0]["diagnose"];
 }) {
-  await params.workerProcess.execute({ command: "ffmpeg", args: params.args, signal: params.signal, deadlineMs: params.deadlineMs });
-  return validateRenderOutput({ path: params.outputPath, expected: params.expected, workerProcess: params.workerProcess, signal: params.signal, diagnose: params.diagnose });
+  const { stdout } = await params.workerProcess.execute({ command: "ffmpeg", args: params.args, signal: params.signal, deadlineMs: params.deadlineMs,
+    captureStdout: true, maxStdoutBytes: SCENE_SCORE_MAX_STDOUT_BYTES });
+  const output = await validateRenderOutput({ path: params.outputPath, expected: params.expected, workerProcess: params.workerProcess, signal: params.signal, diagnose: params.diagnose });
+  return { output, stdout: stdout.toString("utf8") };
 }

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { planClipComposition } from "@narriflow/composition-plan";
@@ -8,6 +8,7 @@ import { captionPresetSchema, editorDocumentSchema, studioEditsSchema } from "@n
 import { bindCompositionPlanAudioInputs, compileClipCompositionCommand, compileCompositionPlanAudioSchedule } from "./composition-ffmpeg-adapter";
 import { compositionOutputExpectation, RenderOutputInvalid, validateRenderOutput, type RenderOutputExpectation } from "./render-output-validation";
 import { buildClipPreviewArgs, clipPreviewOutputExpectation, encodeAndValidateClipPreview } from "./tasks/clip-preview";
+import { parseSceneScores, sceneCutTimes, sceneScoreFilter } from "./tasks/scene-cuts";
 import { productionWorkerProcessModule as worker, resolveDisplayGeometry, WorkerProcessFailure, type WorkerMediaInspection } from "./worker-process";
 
 const signal = new AbortController().signal;
@@ -26,18 +27,18 @@ async function source(name: string, args: string[]) {
 }
 
 /** The exact preparation command, read over HTTP as the executor reads it. */
-function previewCommand(name: string, probe: WorkerMediaInspection, window: { startSec: number; durationSec: number }) {
+function previewCommand(name: string, probe: WorkerMediaInspection, window: { startSec: number; durationSec: number }, sceneScores = false) {
   const expected = clipPreviewOutputExpectation(probe, window, maxHeight);
   const outputPath = join(directory, `${name}.preview.mp4`), geometry = resolveDisplayGeometry(probe);
   const args = buildClipPreviewArgs({ ...policy.preview, sourcePath: `http://127.0.0.1:${server.port}/${name}`, outputPath, windowStartSec: window.startSec,
-    windowDurationSec: window.durationSec, hasAudio: probe.hasAudio, frameRate: expected.frameRate, maxHeight,
+    windowDurationSec: window.durationSec, hasAudio: probe.hasAudio, frameRate: expected.frameRate, maxHeight, sceneScores,
     ...(geometry.anamorphic ? { squarePixelAspect: geometry.width / geometry.height } : {}) });
   return { args, expected, outputPath };
 }
 
 async function encodePreview(name: string, probe: WorkerMediaInspection, window: { startSec: number; durationSec: number }) {
   const command = previewCommand(name, probe, window);
-  const result = await encodeAndValidateClipPreview({ ...command, workerProcess: worker, signal, deadlineMs: 30_000 });
+  const { output: result } = await encodeAndValidateClipPreview({ ...command, workerProcess: worker, signal, deadlineMs: 30_000 });
   return { ...command, result };
 }
 
@@ -210,4 +211,19 @@ describe("real renders stay strict", () => {
     const { path, probe } = await source("render-hole.mp4", [...video(6), ...audio(6), "-af", "aselect='not(between(t,3,3.5))'"]);
     expect(await rejection(() => render("render-hole", path, probe))).toEqual(["output_audio_timestamps_invalid"]);
   }, 60_000);
+});
+
+test("reading scene scores from the preview's decode changes neither the preview nor the scores", async () => {
+  const { path, probe } = await source("scored.mp4", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3[out0];color=c=red:s=320x180:r=30:d=3[out1]", "-filter_complex", "[0:v:0][0:v:1]concat=n=2:v=1:a=0"]);
+  const window = { startSec: 1, durationSec: 4 };
+  const { args, outputPath } = previewCommand("scored.mp4", probe, window);
+  const plain = await worker.execute({ command: "ffmpeg", args, signal, deadlineMs: 30_000, captureStdout: true });
+  expect(plain.stdout.length).toBe(0);
+  const picture = await readFile(outputPath);
+  const scored = previewCommand("scored.mp4", probe, window, true);
+  const { stdout } = await worker.execute({ command: "ffmpeg", args: scored.args, signal, deadlineMs: 30_000, captureStdout: true });
+  expect(picture.equals(await readFile(outputPath))).toBe(true);
+  const alone = await worker.execute({ command: "ffmpeg", args: ["-v", "error", "-ss", "1", "-t", "4", "-i", path, "-vf", sceneScoreFilter(window), "-an", "-f", "null", "-"], signal, deadlineMs: 30_000, captureStdout: true });
+  expect(stdout.toString("utf8")).toBe(alone.stdout.toString("utf8"));
+  expect(sceneCutTimes(parseSceneScores(stdout.toString("utf8")), policy.observations.sceneCuts)).toEqual([expect.closeTo(2 - 0.5 / 30, 3)]);
 });

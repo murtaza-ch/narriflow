@@ -15,3 +15,8 @@ test("stricter filter and output limits remain authoritative, while an unbounded
   expect(() => renderFfmpegArgs(["-threads", "8", "-i", "source.mp4", "output.mp4"])).toThrow("ffmpeg_thread_policy_invalid");
   expect(renderFfmpegArgs(["-version"])).toEqual(["-version"]);
 });
+
+test("a preparation may give its decoder more threads, and no more than it asked for", () => {
+  expect(renderFfmpegArgs(["-i", "source.mp4", "preview.mp4"], 8)).toEqual(["-filter_threads", "4", "-filter_complex_threads", "4", "-threads", "8", "-i", "source.mp4", "preview.mp4"]);
+  expect(() => renderFfmpegArgs(["-threads", "9", "-i", "source.mp4", "preview.mp4"], 8)).toThrow("ffmpeg_thread_policy_invalid");
+});

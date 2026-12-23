@@ -14,6 +14,7 @@ import { renderEncodeDeadlineMs } from "./render-resource-budget";
 import { executorProcessFailure, resolveDisplayGeometry, type WorkerProcessModule } from "./worker-process";
 import { resolveSourceFrameGridSeek } from "./source-frame-grid";
 import { buildAudiogramPreviewArgs, buildClipPreviewArgs, clipPreviewOutputExpectation, encodeAndValidateClipPreview, generateClipPreviewPeaks, HTTP_SOURCE_ARGS } from "./tasks/clip-preview";
+import { parseSceneScores, sceneCutTimes } from "./tasks/scene-cuts";
 import { renderFfmpegArgs } from "./ffmpeg-thread-policy";
 
 /** Source observations are prepared once. Optional B-roll's application gate
@@ -34,7 +35,7 @@ export async function prepareClip(options: {
     try { return await work(); } finally { phaseMs[phase] = (phaseMs[phase] ?? 0) + Math.round(performance.now() - startedAt); }
   };
   const workerProcess: WorkerProcessModule = {
-    execute: request => native.execute({ ...request, args: basename(request.command) === "ffmpeg" ? renderFfmpegArgs(request.args) : request.args }),
+    execute: request => native.execute({ ...request, args: basename(request.command) === "ffmpeg" ? renderFfmpegArgs(request.args, CLIP_PREPARATION_POLICY.preview.decoderThreads) : request.args }),
     inspectMedia: native.inspectMedia.bind(native), withScratchDirectory: native.withScratchDirectory.bind(native),
   };
   const policy = CLIP_PREPARATION_POLICY;
@@ -54,11 +55,11 @@ export async function prepareClip(options: {
   const gridSeekSec = gridRate ? await timed("gridSeek", () => resolveSourceFrameGridSeek({ workerProcess, sourcePath: options.sourcePath, seekSec: window.startSec, rate: gridRate, signal,
     deadlineMs: config.probeCommandTimeoutMs, openArgs: HTTP_SOURCE_ARGS })) : 0;
   const hdr = hdrColorOf(probe);
-  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hdr, hasAudio: probe.hasAudio, frameRate: expected.frameRate, variableClock: Boolean(gridRate), gridSeekSec,
+  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hdr, hasAudio: probe.hasAudio, frameRate: expected.frameRate, variableClock: Boolean(gridRate), gridSeekSec, sceneScores: true,
     ...(geometry.anamorphic ? { squarePixelAspect: geometry.width / geometry.height } : {}) })
     : buildAudiogramPreviewArgs({ ...shared, highlightColor: input.audiogramColor });
   const deadlineMs = renderEncodeDeadlineMs({ editedDurationSec: window.durationSec, sourceWidth: probe.width, sourceHeight: probe.height, hdr: hdr !== null }, config);
-  await timed("preview", () => encodeAndValidateClipPreview({ workerProcess, signal, args, outputPath: previewPath, expected, deadlineMs }));
+  const preview = await timed("preview", () => encodeAndValidateClipPreview({ workerProcess, signal, args, outputPath: previewPath, expected, deadlineMs }));
   const extractPeaks = async (): Promise<string | null> => {
     if (!probe.hasAudio) return null;
     try {
@@ -83,12 +84,11 @@ export async function prepareClip(options: {
       clip: { id: input.clipId, utterances: input.speech },
       range: { startSec: window.startSec, endSec: window.endSec },
       segment: { path: previewPath, durationSec: window.durationSec },
-      sceneSource: { path: options.sourcePath, ...(probe.videoClock?.constantRate ? { frameRate: probe.videoClock.constantRate } : {}) },
+      sceneCuts: sceneCutTimes(parseSceneScores(preview.stdout), policy.observations.sceneCuts),
       pipMotionThreshold: config.pipMotionThreshold, signal, now: Date.now,
     }, {
       detectMultiFacePath: (request: LayoutDetectionInput) => timed("multiFaces", () => detectors.detectMultiFacePath(request)),
       detectPipPath: (request: LayoutDetectionInput) => timed("pip", () => detectors.detectPipPath(request)),
-      detectSceneCuts: (request: LayoutDetectionInput) => timed("sceneCuts", () => detectors.detectSceneCuts(request)),
     }),
   ]);
   const result: ClipPreparationResult = {

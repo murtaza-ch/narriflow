@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { CLIP_PREPARATION_POLICY } from "@narriflow/services/clip-preparation-policy";
-import { parseSceneScores, type SceneScore, sceneCutTimes } from "./scene-cuts";
+import { parseSceneScores, type SceneScore, sceneCutTimes, sceneScoreFilter } from "./scene-cuts";
 
 const policy = CLIP_PREPARATION_POLICY.observations.sceneCuts;
 const FPS = 30;
@@ -104,5 +104,18 @@ describe("ffmpeg's per-frame print", () => {
     const out = "noise\r\nlavfi.scene_score=0.9\r\nframe:0 pts:100 pts_time:0.0001\r\nframe:1 pts:200 pts_time:0.0002\r\nlavfi.other=1\r\nlavfi.scene_score=0.3\r\nframe:2 pts:300 pts_time:0.0003\r\nlavfi.scene_score=nan\r\n";
     expect(parseSceneScores(out)).toEqual([{ timeSec: 0.0002, score: 0.3 }]);
     expect(parseSceneScores("")).toEqual([]);
+  });
+});
+
+describe("sceneScoreFilter", () => {
+  const scores = "settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',scale=320:-2,select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=-";
+
+  test("a constant-rate source keeps the seek's clock: a frame's time is never rebased to the first frame", () => {
+    expect(sceneScoreFilter({ startSec: 4.02, durationSec: 3 })).toBe(scores);
+  });
+
+  test("a variable-rate source is read on the frame grid the render and the preview use, up to the window's end", () => {
+    expect(sceneScoreFilter({ startSec: 4.02, durationSec: 3, gridRate: { numerator: 24000, denominator: 1001 } }))
+      .toBe(`settb=1001/24000,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000,trim=end=3,${scores}`);
   });
 });

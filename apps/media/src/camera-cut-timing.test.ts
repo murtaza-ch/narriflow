@@ -5,6 +5,7 @@ import {
 	planClipComposition,
 	SCENE_LAYOUT_MIN_AUTO_SEC,
 } from "@narriflow/composition-plan";
+import { CLIP_PREPARATION_POLICY } from "@narriflow/services/clip-preparation-policy";
 import {
 	buildClipCutPlan,
 	captionPresetSchema,
@@ -18,6 +19,7 @@ import {
 	compileCompositionPlanAudioSchedule,
 } from "./composition-ffmpeg-adapter";
 import { buildClipPreviewArgs, HTTP_SOURCE_ARGS } from "./tasks/clip-preview";
+import { parseSceneScores, sceneCutTimes } from "./tasks/scene-cuts";
 import { executeFfmpegForTest } from "./ffmpeg-test-retry";
 import { compositionOutputExpectation, validateRenderOutput } from "./render-output-validation";
 import { parseRenderConfig } from "./render-config";
@@ -27,6 +29,7 @@ import { resolveSourceFrameGridSeek } from "./source-frame-grid";
 import {
 	productionWorkerProcessModule as worker,
 	resolveDisplayGeometry,
+	type WorkerMediaInspection,
 	type WorkerProcessModule,
 } from "./worker-process";
 
@@ -72,6 +75,20 @@ import {
 /** Where the production code starts the grid's video input for a window opening at `seekSec`. */
 const gridSeekOf = (sourcePath: string, seekSec: number, rate: { numerator: number; denominator: number }, signal: AbortSignal) =>
 	resolveSourceFrameGridSeek({ workerProcess: worker, sourcePath, seekSec, rate, signal, deadlineMs: 60_000 });
+
+/** Camera cuts as a preparation reads them: from the preview's own decode of the original. */
+async function sceneCutsOf(sourcePath: string, probe: WorkerMediaInspection, window: { startSec: number; durationSec: number }, signal: AbortSignal): Promise<number[]> {
+	return worker.withScratchDirectory("narriflow-camera-scores-", async (directory) => {
+		const constantRate = probe.videoClock?.constantRate;
+		const { stdout } = await execute(signal, localProxyArgs(buildClipPreviewArgs({
+			sourcePath, outputPath: join(directory, "preview.mp4"), windowStartSec: window.startSec, windowDurationSec: window.durationSec,
+			hasAudio: probe.hasAudio, frameRate: constantRate ?? probe.facts!.videos[0]!.rFrameRate!, variableClock: Boolean(constantRate),
+			gridSeekSec: constantRate ? await gridSeekOf(sourcePath, window.startSec, constantRate, signal) : 0,
+			sceneScores: true, maxHeight: 180, x264Preset: "ultrafast", x264Threads: "1",
+		})));
+		return sceneCutTimes(parseSceneScores(stdout.toString("utf8")), CLIP_PREPARATION_POLICY.observations.sceneCuts);
+	});
+}
 
 const slotSec = 1001 / 24000;
 const gridRate = 24000 / 1001;
@@ -462,7 +479,7 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 								// The analysed range is the proxy's window; the clip's trim and cuts are not an input.
 								range: { startSec: analysisStartSec, endSec: analysisStartSec + rangeDurationSec },
 								segment: { path: proxyPath, durationSec: rangeDurationSec },
-								sceneSource: { path: sourcePath, ...(original.videoClock?.constantRate ? { frameRate: original.videoClock.constantRate } : {}) },
+								sceneCuts: await sceneCutsOf(sourcePath, original, { startSec: analysisStartSec, durationSec: rangeDurationSec }, signal),
 								pipMotionThreshold: 0.12,
 								signal,
 								now: Date.now,
@@ -830,9 +847,8 @@ for (const [label, clipSpec, rangeStarts] of [
 			const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
 			const frameRate = probe.videoClock!.constantRate!;
 			const rate = frameRate.numerator / frameRate.denominator;
-			const detectors = createLayoutEvidenceDetectors({ workerProcess: worker, config: parseRenderConfig({}), signal });
 			const detect = async (startSec: number) =>
-				(await detectors.detectSceneCuts({ sourcePath, startSec, durationSec: 9.5 - startSec, frameRate })).map((time) => time + startSec);
+				(await sceneCutsOf(sourcePath, probe, { startSec, durationSec: 9.5 - startSec }, signal)).map((time) => time + startSec);
 			// Where a from-0 run puts them: halfway between the two slots at each switch.
 			const expected = clipSpec.cameraFrames.map((slot) => (slot - 0.5) / rate);
 			const fromZero = await detect(0);

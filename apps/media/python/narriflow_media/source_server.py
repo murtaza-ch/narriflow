@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 import secrets
@@ -22,6 +23,9 @@ SOCKET_SEND_BYTES = 64 * 1024
 # FFmpeg opens its next connection before the last one is let go, so one reader can hold
 # two or three. The audio gap scan has three readers (`AUDIO_GAP_SCAN_PARTS`).
 MAX_CONNECTIONS = 12
+# One storage read of 1 MiB takes about 0.3 s from Modal, so one at a time gives 3.5 MB/s, slower than FFmpeg
+# decodes 4K. Eight at a time give what it needs (measured 2026-12-23).
+READ_AHEAD_CHUNKS = 8
 MAX_CACHE_BYTES = 64 * 1024 * 1024
 MAX_CACHE_ENTRIES = 128
 GRANT_SAFETY_MARGIN_SECONDS = 30
@@ -35,7 +39,9 @@ class ScopedSourceServer:
     expiry or a 403). A source that arrived with the work package starts with
     that package's grant, so its first read asks source-read for nothing. Every chunk still sends If-Match and checks the local
     owner with assert_live(). A grant with no readable expiresAt is never reused. A 64MiB/128-entry LRU reuses verified immutable intervals
-    within this operation, plus at most twelve 1MiB response buffers.
+    within this operation, plus, for each of at most twelve responses, the 1MiB chunk being sent and those read ahead. A reader that
+    has taken a full 1MiB chunk is reading on, so its next eight chunks are read side
+    by side; a reader that stops wastes at most those eight.
     The actual Popen start acknowledgement must precede allow_reads().
     """
     def __init__(self, session, sources, *, transport=None, clock=time.time):
@@ -82,6 +88,8 @@ class ScopedSourceServer:
                 except Exception:return self.empty(503)
                 if not owner._slots.acquire(blocking=False):return self.empty(503)
                 with owner._connection_lock:owner._connections.add(self.connection)
+                # Each reader has its own readers ahead, so one left waiting on stalled storage holds up no other.
+                ahead=deque();readers=None;left=Event()
                 try:
                     length=source['byteLength'];start,end=0,length-1;status=200
                     requested=self.headers.get('Range')
@@ -104,12 +112,21 @@ class ScopedSourceServer:
                     cursor=start;chunk_limit=INITIAL_CHUNK_BYTES
                     while cursor<=end:
                         owner._assert_readable()
-                        chunk=first if first is not None else owner._read(source,cursor,min(end,cursor+chunk_limit-1))
-                        first=None
+                        if first is not None:chunk=first;first=None
+                        elif ahead:chunk=ahead.popleft().result()
+                        else:chunk=owner._read(source,cursor,min(end,cursor+chunk_limit-1))
+                        if len(chunk)==CHUNK_BYTES:
+                            readers=readers or ThreadPoolExecutor(READ_AHEAD_CHUNKS,thread_name_prefix='source-read-ahead')
+                            following=cursor+CHUNK_BYTES*(1+len(ahead))
+                            while following<=end and len(ahead)<READ_AHEAD_CHUNKS:
+                                ahead.append(readers.submit(owner._read_ahead,source,following,min(end,following+CHUNK_BYTES-1),left))
+                                following+=CHUNK_BYTES
                         self.wfile.write(chunk);self.wfile.flush();cursor+=len(chunk)
                         chunk_limit=min(CHUNK_BYTES,chunk_limit*2)
                 except (BrokenPipeError,ConnectionError,OSError,ExecutionControlError):pass
                 finally:
+                    left.set()
+                    if readers is not None:readers.shutdown(wait=False,cancel_futures=True)
                     with owner._connection_lock:owner._connections.discard(self.connection)
                     owner._slots.release()
             def empty(self,status):
@@ -132,7 +149,10 @@ class ScopedSourceServer:
 
     def url(self,name):return f'http://127.0.0.1:{self.port}'+self.path(name)
 
-    def _read(self,source,start,end):
+    def _read_ahead(self,source,start,end,left):
+        with log_context.use(self._log_fields):return self._read(source,start,end,left)
+
+    def _read(self,source,start,end,left=None):
         self._assert_readable()
         parts=[];cursor=start
         while cursor<=end:
@@ -148,7 +168,7 @@ class ScopedSourceServer:
                     self._cache.move_to_end(key);cursor=high+1
             if hit is not None:continue
             high=min(end,next_start-1)
-            data=self._read_uncached(source,cursor,high)
+            data=self._read_uncached(source,cursor,high,left)
             self._assert_readable()
             with self._cache_lock:
                 key=(source['name'],cursor,high);previous=self._cache.pop(key,None)
@@ -177,13 +197,15 @@ class ScopedSourceServer:
         except (KeyError,TypeError,ValueError):usable_until=None
         if usable_until is not None:self._grants[name]=(usable_until,grant)
 
-    def _read_uncached(self,source,start,end):
+    def _read_uncached(self,source,start,end,left=None):
         self._assert_readable()
         expected={key:source[key] for key in ('storageKey','etag','byteLength','sha256') if key in source}
         # A fault only when storage gave no HTTP answer to any attempt.
         rejected=None;unanswered=True
         for attempt in range(3):
             self._assert_readable()
+            # Its reader has gone: a read already on its way finishes into the cache, a failed one is not repeated.
+            if attempt and left is not None and left.is_set():raise ExecutionControlError('execution_source_unavailable')
             grant=self._grant(source,expected,rejected=rejected);rejected=None
             headers={'range':f'bytes={start}-{end}','if-match':source['etag'],'accept-encoding':'identity'}
             try:

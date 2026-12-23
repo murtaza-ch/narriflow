@@ -20,7 +20,7 @@ LIMITS={'clip_preview':512*1024**2,'preview_peaks':256*1024,'layout_evidence':10
 # Another machine redoes a preparation in about 40 seconds. Of 6,600 measured uploads, a fourth try after three
 # silent ones worked 38% of the time, so waiting here costs more than handing over. A render costs more to redo.
 PART_ATTEMPTS=3
-PHASES=frozenset({'probe','preview','peaks','faces','multiFaces','pip','sceneCuts'})
+PHASES=frozenset({'probe','preview','peaks','faces','multiFaces','pip'})
 
 
 def preparation_phases(stderr):
