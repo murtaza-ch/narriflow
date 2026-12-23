@@ -108,7 +108,7 @@ function page(packages: EditorPackageView[] = [], variants = [variant(TALL, "9:1
 	return {
 		id: EXPORT, projectId: PROJECT, clipId: CLIP, clipTitle: "A clip", projectTitle: "A talk", editorRevision: 3, currentEditorRevision: 3,
 		isOlderVersion: false, resolution: "1080p", watermark: false, status: "ready", progress: 100, errorCode: null,
-		createdAt: "2026-12-23T10:00:00.000Z", completedAt: "2026-12-23T10:00:00.000Z", variants, editorPackages: packages, lastSeq: 7, ...extra,
+		createdAt: "2026-12-23T10:00:00.000Z", completedAt: "2026-12-23T10:00:00.000Z", variants, editorPackages: packages, audioOnly: false, lastSeq: 7, ...extra,
 	} as ClipExportDetail;
 }
 const item = (extra: Partial<EditorPackageView>): EditorPackageView => ({
@@ -331,6 +331,17 @@ test("a format that is not finished or is too long says so instead of failing", 
 	await open(page([], [variant(TALL, "9:16", { durationSec: 601 })]));
 	expect(text(row("Prepare for Premiere Pro"))).toContain("Only for clips of up to 10 minutes");
 	expect(row("Prepare for Premiere Pro")!.disabled).toBe(true);
+});
+
+test("a project that only has audio says so on every plan, and offers no upgrade", async () => {
+	for (const locked of [null, { requirement: "Editor packages need the Pro plan.", tier: "pro" as const }]) {
+		await open(page([], [variant(TALL, "9:16")], { audioOnly: true }), locked);
+		expect(text(row("Prepare for Premiere Pro"))).toContain("This project only has audio");
+		expect(row("Prepare for Premiere Pro")!.disabled).toBe(true);
+		expect(text(browser.document.body)).not.toContain("Editor packages need the Pro plan.");
+		await act(async () => root!.unmount());
+		runtime.queryClient.clear();
+	}
 });
 
 test("a plan without packages offers the upgrade, and still downloads one made before", async () => {

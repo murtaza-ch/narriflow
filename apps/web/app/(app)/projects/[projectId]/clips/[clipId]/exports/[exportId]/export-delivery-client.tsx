@@ -726,6 +726,7 @@ export function ExportDeliveryClient({
 						<EditorPackageSection
 							variant={selected}
 							packages={data.editorPackages}
+							audioOnly={data.audioOnly}
 							canPrepare={canPrepare}
 							requirement={editorPackageRequirement}
 							upgrade={editorPackageUpgrade}

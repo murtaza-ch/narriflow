@@ -69,8 +69,9 @@ export interface WorkspaceExportProjects {
   projects: Array<{ id: string; title: string }>;
 }
 
-/** `GET /api/projects/:id/clips/:clipId/exports/:exportId`: the export, its live Editor Packages and the Project's workflow cursor. */
-export type ClipExportDetail = ClipExportSnapshot & { editorPackages: EditorPackageView[]; lastSeq: number };
+/** `GET /api/projects/:id/clips/:clipId/exports/:exportId`: the export, its live Editor Packages, whether the Project's
+ * source has no picture (such a Project has no Editor Packages), and the Project's workflow cursor. */
+export type ClipExportDetail = ClipExportSnapshot & { editorPackages: EditorPackageView[]; audioOnly: boolean; lastSeq: number };
 
 /** A Download Grant for one export file: navigate to `downloadUrl`; it expires at `expiresAt`. */
 export interface ExportDownloadGrant {

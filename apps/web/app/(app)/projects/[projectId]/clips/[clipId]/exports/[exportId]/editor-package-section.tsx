@@ -37,6 +37,8 @@ export function EditorPackageSection({
 }: {
 	variant: Format | undefined;
 	packages: readonly EditorPackageView[];
+	/** The source has no picture, so there is nothing to put on layers, on any plan. */
+	audioOnly: boolean;
 	/** Whether this member may make one. Every member can download one that exists. */
 	canPrepare: boolean;
 	/** Why the plan can't make one; `null` when it can. */
@@ -71,6 +73,7 @@ function EditorPackageRow({
 	variant,
 	item,
 	percents,
+	audioOnly,
 	canPrepare,
 	requirement,
 	upgrade,
@@ -117,7 +120,7 @@ function EditorPackageRow({
 	const download = () => run(onDownload, "The ZIP could not be downloaded. Try again.");
 
 	// A package made before a downgrade can still be downloaded, so only making one is locked.
-	if (canPrepare && requirement !== null && (state === "none" || state === "failed")) {
+	if (canPrepare && !audioOnly && requirement !== null && (state === "none" || state === "failed")) {
 		const body = <TileBody icon={<PremiereMark />} label={PREPARE_LABEL} hint={PREPARE_HINT} />;
 		return (
 			<>
@@ -140,11 +143,13 @@ function EditorPackageRow({
 			? null
 			: !canPrepare
 				? "Ask an owner, admin or editor to prepare it"
-				: !variant.hasAsset
-				? "Available once the export is ready"
-				: (variant.durationSec ?? 0) > EDITOR_PACKAGE_MAX_CLIP_SEC
-					? `Only for clips of up to ${EDITOR_PACKAGE_MAX_CLIP_SEC / 60} minutes`
-					: null;
+				: audioOnly
+					? "Only for clips made from a video. This project only has audio"
+					: !variant.hasAsset
+						? "Available once the export is ready"
+						: (variant.durationSec ?? 0) > EDITOR_PACKAGE_MAX_CLIP_SEC
+							? `Only for clips of up to ${EDITOR_PACKAGE_MAX_CLIP_SEC / 60} minutes`
+							: null;
 	const row: { icon: ReactNode; label: string; hint: string; onClick?: () => void } =
 		state === "preparing"
 			? { icon: <QuietSpinner />, label: "Preparing your ZIP", hint: "You can leave this page" }

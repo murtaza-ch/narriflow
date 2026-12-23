@@ -220,11 +220,13 @@ describe("reading Editor Packages", () => {
 
 test("the export page's detail carries the export and its live packages in one answer", async () => {
   const detail = await world({ editorPackage: packageRow({ status: "rendering", progress: 40 }), secondFormat: true }).detail();
-  expect(detail).toMatchObject({ id: EXPORT, status: "ready", editorPackages: [{ id: OLD_PACKAGE, variantId: VARIANT, status: "preparing", progress: 40 }] });
+  expect(detail).toMatchObject({ id: EXPORT, status: "ready", audioOnly: false, editorPackages: [{ id: OLD_PACKAGE, variantId: VARIANT, status: "preparing", progress: 40 }] });
   expect(detail?.variants.map((variant) => variant.id)).toEqual([VARIANT, OTHER_VARIANT]);
   expect(detail?.variants[0]).not.toHaveProperty("editorPackage");
   const now = new Date();
   expect((await world({ editorPackage: ready(now), now }).detail())?.editorPackages).toEqual([]);
+  // A source without a picture never has one, and the page says so before anyone asks for it.
+  expect((await world({ video: null }).detail())?.audioOnly).toBe(true);
   expect(await world({ missing: true }).detail()).toBeNull();
 });
 

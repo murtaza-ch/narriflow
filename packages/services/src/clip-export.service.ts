@@ -38,6 +38,7 @@ import {
   userErrorMessage,
 } from "@narriflow/validators";
 import type {
+  ClipExportDetail,
   ExportDownloadGrant,
   WorkspaceExportItem,
   WorkspaceExportPage,
@@ -588,8 +589,7 @@ export async function admitEditorPackageWithinTransaction(
   requirePlanFeature(resolvePricingTier(parent.project.workspace.pricingTier), "export.timelines");
   const variant = editorPackageVariant(parent.variants, target.variantId);
   if (variant.status !== "completed" || !variant.storageKey || variant.durationSec === null) throw editorPackageError("editor_package_source_not_ready");
-  const sourceProbe = sourceProbeSchema.safeParse(parent.project.sourceProbe).data;
-  if (sourceProbe?.video === null) throw editorPackageError("editor_package_unsupported_source");
+  if (isAudioOnly(parent.project.sourceProbe)) throw editorPackageError("editor_package_unsupported_source");
   if (variant.durationSec > EDITOR_PACKAGE_MAX_CLIP_SEC) throw editorPackageError("editor_package_clip_too_long");
 
   const existing = variant.editorPackage;
@@ -622,6 +622,11 @@ export async function admitEditorPackageWithinTransaction(
   });
   await lifecycle.handoffClipExportWithinTransaction(tx, row.id, target.workspaceId);
   return { packageId: row.id };
+}
+
+/** Whether the Project's source has no picture. A source that was never probed counts as video. */
+function isAudioOnly(sourceProbe: unknown): boolean {
+  return sourceProbeSchema.safeParse(sourceProbe).data?.video === null;
 }
 
 /** The export whose packages are read. A caller that names a Project and Clip gets only their export. */
@@ -1140,7 +1145,7 @@ export class ClipExportService {
     projectId: string,
     clipId: string,
     exportId: string,
-  ): Promise<(ClipExportSnapshot & { editorPackages: EditorPackageView[] }) | null> {
+  ): Promise<Omit<ClipExportDetail, "lastSeq"> | null> {
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download");
     const prisma = requirePrisma();
     const row = await prisma.clipExport.findFirst({
@@ -1151,11 +1156,15 @@ export class ClipExportService {
         clipId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
       },
-      include: { ...exportInclude, variants: { ...exportInclude.variants, include: editorPackageVariantInclude } },
+      include: {
+        ...exportInclude,
+        project: { select: { ...exportInclude.project.select, sourceProbe: true } },
+        variants: { ...exportInclude.variants, include: editorPackageVariantInclude },
+      },
     });
     if (!row) return null;
     const [snapshot, editorPackages] = await Promise.all([toExportSnapshot(row, true), toEditorPackageViews(prisma, row.variants)]);
-    return { ...snapshot, editorPackages };
+    return { ...snapshot, editorPackages, audioOnly: isAudioOnly(row.project.sourceProbe) };
   }
 
   /** Starts the Editor Package of one finished format, or returns the live one.
