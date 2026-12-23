@@ -437,20 +437,6 @@
   color: var(--lp-text);
 }
 
-.mp__tab-short {
-  display: none;
-}
-
-@container (max-width: 720px) {
-  .mp__tab-long {
-    display: none;
-  }
-
-  .mp__tab-short {
-    display: inline;
-  }
-}
-
 /* A phone-width card cannot hold four tabs in one row: two rows of two, every label whole. */
 @container (max-width: 440px) {
   .mp__tabs {
@@ -570,7 +556,6 @@
 }
 
 .mp__para,
-.mp__ask,
 .mp__point,
 .mp__post p,
 .mp__time {
@@ -582,11 +567,6 @@
 
 .mp__para {
   color: #3a3a40;
-}
-
-.mp__ask {
-  color: #17171a;
-  font-weight: 600;
 }
 
 .mp__post {

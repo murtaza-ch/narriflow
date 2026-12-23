@@ -1,123 +1,129 @@
 import { z } from "zod";
-import { outputTypeSchema } from "./output-type";
 
-/** The transcript-derived text outputs the content suite can generate. */
+/** The written pieces a Project's transcript can be turned into, in the order they are shown. */
 export const textOutputTypeSchema = z.enum([
   "blog_post",
   "x_thread",
-  "newsletter_excerpt",
+  "linkedin_post",
+  "newsletter",
   "show_notes",
   "quote_cards",
 ]);
 export type TextOutputType = z.infer<typeof textOutputTypeSchema>;
 
-export const ALL_TEXT_OUTPUT_TYPES: TextOutputType[] = [
-  "blog_post",
-  "x_thread",
-  "newsletter_excerpt",
-  "show_notes",
-  "quote_cards",
-];
+export const ALL_TEXT_OUTPUT_TYPES: readonly TextOutputType[] = textOutputTypeSchema.options;
 
 export const TEXT_OUTPUT_TYPE_LABELS: Record<TextOutputType, string> = {
   blog_post: "Blog post",
-  x_thread: "X / Twitter thread",
-  newsletter_excerpt: "LinkedIn / newsletter post",
+  x_thread: "X thread",
+  linkedin_post: "LinkedIn post",
+  newsletter: "Newsletter",
   show_notes: "Show notes",
   quote_cards: "Quote cards",
 };
 
-/** A stored, repurposed content asset (project snapshot shape). */
-export const contentAssetSchema = z.object({
+/** The most characters X counts in one post (`xWeightedLength`). */
+export const X_POST_LIMIT = 280;
+
+const written = z.string().min(1);
+const seconds = z.number().nonnegative();
+
+export const contentAssetContentSchemas = {
+  /** `body` is Markdown: paragraphs and `##` headings. */
+  blog_post: z.strictObject({ title: written, body: written }),
+  x_thread: z.strictObject({ posts: z.array(written).min(1) }),
+  linkedin_post: z.strictObject({ body: written }),
+  newsletter: z.strictObject({ subject: written, preview: z.string(), body: written }),
+  show_notes: z.strictObject({
+    title: written,
+    summary: written,
+    chapters: z.array(z.strictObject({ startSec: seconds, title: written })),
+    takeaways: z.array(written),
+    mentioned: z.array(written),
+  }),
+  /** `text` is the speaker's own words; `speaker` is null when nobody could be named for certain. */
+  quote_cards: z.strictObject({
+    quotes: z.array(z.strictObject({ text: written, speaker: z.string().nullable(), startSec: seconds })).min(1),
+  }),
+} as const;
+
+const stored = {
   id: z.string().uuid(),
   projectId: z.string().uuid(),
-  type: outputTypeSchema,
-  title: z.string(),
-  body: z.string(),
-  createdAt: z.string().datetime().nullable(),
-  updatedAt: z.string().datetime().nullable(),
-});
-export type ContentAsset = z.infer<typeof contentAssetSchema>;
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+};
 
-export const generateContentSuiteRequestSchema = z.object({
+/** A stored piece: one per format and Project. Writing it again replaces it. */
+export const contentAssetSchema = z.discriminatedUnion("type", [
+  z.object({ ...stored, type: z.literal("blog_post"), content: contentAssetContentSchemas.blog_post }),
+  z.object({ ...stored, type: z.literal("x_thread"), content: contentAssetContentSchemas.x_thread }),
+  z.object({ ...stored, type: z.literal("linkedin_post"), content: contentAssetContentSchemas.linkedin_post }),
+  z.object({ ...stored, type: z.literal("newsletter"), content: contentAssetContentSchemas.newsletter }),
+  z.object({ ...stored, type: z.literal("show_notes"), content: contentAssetContentSchemas.show_notes }),
+  z.object({ ...stored, type: z.literal("quote_cards"), content: contentAssetContentSchemas.quote_cards }),
+]);
+export type ContentAsset = z.infer<typeof contentAssetSchema>;
+/** A piece's format and content, before it is stored. */
+export type WrittenContent = { [T in TextOutputType]: { type: T; content: z.infer<(typeof contentAssetContentSchemas)[T]> } }[TextOutputType];
+
+export const CONTENT_REWRITE_NOTE_MAX = 300;
+
+export const generateContentSuiteRequestSchema = z.strictObject({
   types: z
     .array(textOutputTypeSchema)
     .min(1)
-    .refine((types) => new Set(types).size === types.length, {
-      message: "Content asset types must be unique",
-    })
-    .default(ALL_TEXT_OUTPUT_TYPES),
+    .refine((types) => new Set(types).size === types.length, { message: "Content asset types must be unique" })
+    .default([...ALL_TEXT_OUTPUT_TYPES]),
+  /** What to change about the one format being written again. */
+  note: z.string().trim().max(CONTENT_REWRITE_NOTE_MAX).optional(),
+}).refine(({ types, note }) => !note || types.length === 1, { message: "A note applies to one content asset type", path: ["note"] });
+export type GenerateContentSuiteRequest = z.infer<typeof generateContentSuiteRequestSchema>;
+
+/** What a generate call answers: the pieces it wrote, and the formats it could not. */
+export const generatedContentSchema = z.object({
+  assets: z.array(contentAssetSchema).min(1),
+  failed: z.array(textOutputTypeSchema),
 });
-export type GenerateContentSuiteRequest = z.infer<
-  typeof generateContentSuiteRequestSchema
->;
+export type GeneratedContent = z.infer<typeof generatedContentSchema>;
 
-/** Shape returned by the LLM for one generated asset. */
-export const contentSuiteLlmItemSchema = z.object({
-  type: textOutputTypeSchema,
-  title: z.string().min(1),
-  body: z.string().min(1),
-});
-
-export const contentSuiteLlmResponseSchema = z.object({
-  assets: z.array(contentSuiteLlmItemSchema),
-});
-
-/** Requires exactly one returned asset for every requested type. */
-export function contentSuiteLlmResponseSchemaForTypes(
-  requestedTypes: readonly TextOutputType[],
-) {
-  const requested = new Set(requestedTypes);
-
-  return contentSuiteLlmResponseSchema.superRefine(({ assets }, context) => {
-    if (requested.size !== requestedTypes.length) {
-      context.addIssue({
-        code: "custom",
-        path: ["assets"],
-        message: "Requested content asset types must be unique",
-      });
-      return;
-    }
-
-    if (assets.length !== requestedTypes.length) {
-      context.addIssue({
-        code: "custom",
-        path: ["assets"],
-        message: "Response must contain exactly one asset per requested type",
-      });
-    }
-
-    const returned = new Set<TextOutputType>();
-    for (const [index, asset] of assets.entries()) {
-      if (returned.has(asset.type)) {
-        context.addIssue({
-          code: "custom",
-          path: ["assets", index, "type"],
-          message: `Duplicate content asset type: ${asset.type}`,
-        });
-      }
-      returned.add(asset.type);
-
-      if (!requested.has(asset.type)) {
-        context.addIssue({
-          code: "custom",
-          path: ["assets", index, "type"],
-          message: `Unrequested content asset type: ${asset.type}`,
-        });
-      }
-    }
-
-    for (const type of requested) {
-      if (!returned.has(type)) {
-        context.addIssue({
-          code: "custom",
-          path: ["assets"],
-          message: `Missing requested content asset type: ${type}`,
-        });
-      }
-    }
-  });
+/** `9:05`, or `1:02:07` past the hour. The form YouTube reads as a chapter mark. */
+export function contentClock(totalSeconds: number): string {
+  const whole = Math.floor(totalSeconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const rest = String(whole % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
 }
-export type ContentSuiteLlmResponse = z.infer<
-  typeof contentSuiteLlmResponseSchema
->;
+
+export const contentChapterLines = (chapters: readonly { startSec: number; title: string }[]) =>
+  chapters.map((chapter) => `${contentClock(chapter.startSec)} ${chapter.title}`).join("\n");
+
+export const contentQuoteText = (quote: { text: string; speaker: string | null }) =>
+  quote.speaker ? `"${quote.text}"\n${quote.speaker}` : `"${quote.text}"`;
+
+/** The whole piece as text to paste where it will be published. */
+export function contentAssetText(asset: WrittenContent): string {
+  switch (asset.type) {
+    case "blog_post":
+      return `# ${asset.content.title}\n\n${asset.content.body}`;
+    case "x_thread":
+      return asset.content.posts.join("\n\n");
+    case "linkedin_post":
+      return asset.content.body;
+    case "newsletter":
+      return [`Subject: ${asset.content.subject}`, asset.content.preview && `Preview: ${asset.content.preview}`, `\n${asset.content.body}`].filter(Boolean).join("\n");
+    case "show_notes": {
+      const { title, summary, chapters, takeaways, mentioned } = asset.content;
+      return [
+        title,
+        summary,
+        chapters.length > 0 && `Chapters\n${contentChapterLines(chapters)}`,
+        takeaways.length > 0 && `Takeaways\n${takeaways.map((takeaway) => `- ${takeaway}`).join("\n")}`,
+        mentioned.length > 0 && `Mentioned\n${mentioned.join(", ")}`,
+      ].filter(Boolean).join("\n\n");
+    }
+    case "quote_cards":
+      return asset.content.quotes.map(contentQuoteText).join("\n\n");
+  }
+}

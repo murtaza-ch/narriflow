@@ -79,7 +79,7 @@ export interface PlanLimits {
   generatedImages: { period: "lifetime" | "month"; count: number; concurrency: number };
   /** Voice-over dubs per UTC month, each up to `maxClipSeconds` long. */
   dubs: { perMonth: number; maxClipSeconds: number };
-  /** Content-suite calls (blog, X, LinkedIn, show notes) per UTC month. No credits are charged. */
+  /** Content-suite calls per UTC month: a whole set, or one format written again. No credits are charged. */
   contentGenerationsPerMonth: number;
 }
 
@@ -629,7 +629,7 @@ export function planHighlights(tier: PricingTier): string[] {
         `${plural(limits.brandProfiles, "Brand Profile")}, ${plural(limits.brandTemplates, "custom template")}`,
         "Scenes, auto censor, transitions, and animations",
         `Publish and schedule to ${plural(limits.socialDestinations, "social account")}`,
-        "Blog, X, LinkedIn, and show-notes repurposing",
+        "Blog, X, LinkedIn, newsletter and show-notes repurposing",
         `${limits.generatedImages.count} AI images / month`,
       ];
     case "pro":
@@ -761,7 +761,7 @@ export function planComparison(): PlanComparisonGroup[] {
           ),
         },
         { label: "Voice-over dubbing", values: perTier((plan) => countOrNo(plan.limits.dubs.perMonth, " / month")) },
-        { label: "Blog, X, LinkedIn, show-notes repurposing", values: perTier((plan) => countOrNo(plan.limits.contentGenerationsPerMonth, " / month")) },
+        { label: "Blog, X, LinkedIn, newsletter and show-notes repurposing", values: perTier((plan) => countOrNo(plan.limits.contentGenerationsPerMonth, " / month")) },
         { label: "AI post titles, descriptions, hashtags", values: feature("publishing.assistedCopy") },
       ],
     },

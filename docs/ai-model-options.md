@@ -11,7 +11,8 @@ Evidence comes from two places:
 | Job | Model | Where |
 |---|---|---|
 | Clip selection | Proposer: `gpt-6-luna`, medium reasoning. Editor: `gpt-6.1-terra`, low reasoning. Retries use the priority tier. [Details](#clip-selection-proposer-and-editor) | `packages/services/src/clip-selection-runtime.ts`; `OPENAI_CLIP_EDITOR` in `packages/services/src/openai-models.ts` |
-| On-demand clip title suggestions, social copy, content suite | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
+| On-demand clip title suggestions, social copy | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
+| Repurpose tab (content suite) | Editor and show notes: `gpt-6-luna`, low reasoning. Quote cards: `gpt-6-luna`, medium. Blog, X, LinkedIn and newsletter: `gpt-6.1-terra`, low. [Details](#repurpose-tab-editor-and-writers) | `CONTENT_SUITE_MODELS` in `packages/services/src/openai-models.ts`; prompts in `packages/services/src/content-suite-prompts.ts` |
 | AI speech cleanup (fillers, repeats, false starts, bad takes) | `gpt-6.1-terra`, low reasoning. 62 clips, 10 languages, two blind judges: 96.9% precision vs `gpt-6-luna` low 87.5%; p95 6.8 s; about $0.003 per clip-minute (`.scratch/cleanup-vs-opus/ai-eval-v2.md`) | `SPEECH_CLEANUP_MODEL` in `packages/services/src/openai-models.ts`; Studio: `packages/services/src/speech-cleanup-analysis.ts`; generation: `packages/services/src/generation-speech-cleanup.ts` |
 | Speech-to-text | ElevenLabs `scribe_v3`; Urdu and unknown-language audio on `scribe_v2` | `scribeModelForLanguage` in `packages/validators/src/language.ts`; [ADR 0018](adr/0018-elevenlabs-scribe-transcription.md) |
 | Dubbing translation | `gpt-6-luna`, medium reasoning | `OPENAI_DUB_TRANSLATION_REASONING` in `packages/services/src/openai-models.ts`; the prompt is in `packages/services/src/dubbing-policy.ts` |
@@ -23,7 +24,7 @@ Evidence comes from two places:
 
 Two behaviours to know:
 - **Reasoning default.** `gpt-6-luna` defaults to *medium* reasoning, whereas gpt-5.4-mini defaulted to none (measured 2026-11-13). Every job that relied on that default now sends `reasoning: { effort: "none" }` explicitly, except dubbing translation, which asks for medium.
-- **Overrides.** The environment variables `OPENAI_CLIP_MODEL`, `OPENAI_CONTENT_MODEL`, `OPENAI_ASSISTED_COPY_MODEL` and `OPENAI_DUB_TRANSLATION_MODEL` override the model per job. None are set on the deployed Worker. Within clip selection, `OPENAI_CLIP_MODEL` changes the proposer; the editor has no override. On-demand title suggestions, assisted social copy, the content suite and dubbing translation may also fall back to `OPENAI_CLIP_MODEL`. Terra writes the initial titles during detection.
+- **Overrides.** The environment variables `OPENAI_CLIP_MODEL`, `OPENAI_CONTENT_MODEL`, `OPENAI_ASSISTED_COPY_MODEL` and `OPENAI_DUB_TRANSLATION_MODEL` override the model per job. None are set on the deployed Worker. Within clip selection, `OPENAI_CLIP_MODEL` changes the proposer; the editor has no override. On-demand title suggestions, assisted social copy and dubbing translation may also fall back to `OPENAI_CLIP_MODEL`. `OPENAI_CONTENT_MODEL` no longer reaches the Repurpose tab, whose models have no override. Terra writes the initial titles during detection.
 
 ## Clip selection: proposer and editor
 
@@ -55,6 +56,27 @@ The editor adds about $0.02–0.09 on top of speech-to-text (about $0.05) and th
 
 **The scale is strict.** Over 154 delivered Terra clips the median virality score was 76 and the highest 86; 95 scored 75 or more and 6 scored 85 or more. The Clips tab's score filter splits at 75. Finishing's `minScore` is a literal threshold on this score, so a minimum of 85 or more usually picks nothing and Finishing ends skipped with `no_clips`.
 
+## Repurpose tab: editor and writers
+
+An editor reads the whole transcript and hands each writer a story, as numbered passages. Four writers and the show notes then run side by side. Code turns passage numbers into times and holds every quotation to the transcript, so neither can be invented. The earlier version made one `gpt-6-luna` call for everything, cut the transcript to 48,000 characters, and made up its timestamps.
+
+**Why this split** (2026-12-24: 9 videos in 5 languages, 3 blind judges, "could a person have written this?" from 1 to 5; `.scratch/repurpose/reviews/`):
+
+| Format | Before | Luna, low | Terra, low |
+|---|---:|---:|---:|
+| Blog post | 2.48 | 3.78 | **4.04** |
+| X thread | 2.44 | 3.78 | **3.96** |
+| LinkedIn post | 2.41 | 3.85 | **4.19** |
+| Newsletter | 2.41 | 3.63 | **4.30** |
+| Show notes | 2.33 | **4.00** | not tested |
+| Quote cards | 3.22 | **3.63** (medium) | not tested |
+
+Judges preferred Terra to Luna 72 times to 36, and found 1 serious error in its drafts against 12. The judges were models (Astra, Sol, Opus), not people.
+
+**Cost and wait** (the app's own code, 13 videos of 5 to 165 minutes): $0.014 to $0.049 a set, $0.025 on average, against $0.001 to $0.003 before. A set takes 18 to 54 seconds.
+
+**Known limits.** A card under a speaker label with less than 10% of the talk goes unsigned, because such a label often holds several people. A video that is mostly disputed claims still gives posts about them, with the claim left to the person who made it.
+
 ## Deadlines
 
 - **Dubbing voice by 2027-01-06.** `gpt-4o-mini-tts` shuts down then. The code uses `gpt-live-1.2` since 2026-12-24; the old voice keeps running until that code is deployed. See [Dubbing voice](#dubbing-voice-tts).
@@ -75,7 +97,7 @@ Run a blind A/B on our own videos: the same transcripts and windows for every mo
 | `claude-haiku-5-5` (medium) | 0.10 / 0.01 / 0.50 up to 100K-token prompts, 5× above | Most intelligence per dollar on Artificial Analysis (36 at $0.077 blended) | Weaker creative writing (Arena 1361). Our 30-minute windows stay under 100K tokens. |
 | `muse-ember-1.0` (Meta) | 0.10 / 0.004 / 0.50 | Strict schema, up to 524K output tokens, no training on Standard | Released 2026-11-09; editorial quality unverified |
 
-### Titles, hooks, social posts, content suite
+### Titles, hooks, social posts
 
 Run a blind preference test in Hindi, Urdu and English. Also check that copy stays grounded in the transcript: no invented quotes or claims.
 

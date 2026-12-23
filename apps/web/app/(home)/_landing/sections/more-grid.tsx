@@ -91,7 +91,7 @@ export function MoreGrid() {
     {
       key: "posts",
       title: "Written posts",
-      line: "A blog post, an X thread, a LinkedIn post and show notes from the same video.",
+      line: "A blog post, X thread, LinkedIn post, newsletter and show notes from one video.",
       tone: "indigo",
       demo: <PostsDemo />,
     },

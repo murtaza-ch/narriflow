@@ -5,12 +5,11 @@ import { useInView } from "../demo";
 import { rovingKey, useAutoStep, useMotionOk } from "./extras-kit";
 
 /*
- * Written posts: the content suite's text formats, with the product's own names
+ * Written posts: four of the content suite's formats, with the product's own names
  * (`TEXT_OUTPUT_TYPE_LABELS`, `packages/validators/src/content-asset.ts`) and the shape the
- * writer is asked for (`OUTPUT_DETAILS` in `app/(app)/projects/[projectId]/content-suite-panel.tsx`):
- * an article with a title and sections; a numbered thread, one idea per post; a short post that
- * ends with a question; a summary, timestamps and key takeaways. Quote cards are an image format
- * and are left out. Every piece is written from the page's one sample episode (`_landing/sample.ts`),
+ * writer is asked for (`packages/services/src/content-suite-prompts.ts`): an article with a title
+ * and sections; a thread of separate posts; a short post that ends where its story ends; a
+ * summary, timestamps and takeaways. The newsletter and the quote cards are left out. Every piece is written from the page's one sample episode (`_landing/sample.ts`),
  * and the show-notes times are the sample clips' start times (`hero/hero-data.ts`).
  */
 
@@ -20,16 +19,14 @@ type Block =
   | { kind: "para"; text: string }
   | { kind: "post"; n: number; of: number; text: string }
   | { kind: "time"; at: string; text: string }
-  | { kind: "point"; text: string }
-  | { kind: "ask"; text: string };
+  | { kind: "point"; text: string };
 
-type Format = { key: string; label: string; short: string; blocks: readonly Block[] };
+type Format = { key: string; label: string; blocks: readonly Block[] };
 
 const FORMATS: readonly Format[] = [
   {
     key: "blog",
     label: "Blog post",
-    short: "Blog post",
     blocks: [
       { kind: "title", text: "We almost quit the show in year one" },
       {
@@ -47,8 +44,7 @@ const FORMATS: readonly Format[] = [
   },
   {
     key: "thread",
-    label: "X / Twitter thread",
-    short: "X thread",
+    label: "X thread",
     blocks: [
       { kind: "post", n: 1, of: 4, text: "We nearly ended our podcast in year one. Forty listeners, half of them family. Here is what kept us going." },
       { kind: "post", n: 2, of: 4, text: "One email. A teacher played an episode for her whole class. That note bought us another year." },
@@ -58,8 +54,7 @@ const FORMATS: readonly Format[] = [
   },
   {
     key: "linkedin",
-    label: "LinkedIn / newsletter post",
-    short: "LinkedIn post",
+    label: "LinkedIn post",
     blocks: [
       { kind: "para", text: "Year one of our podcast: forty listeners, and half of them were family." },
       { kind: "para", text: "I almost quit. Then a teacher wrote to say she had played an episode for her class." },
@@ -67,13 +62,11 @@ const FORMATS: readonly Format[] = [
         kind: "para",
         text: "That one note bought us another year, and it changed how I think about audience size. You need one person who shows up every week.",
       },
-      { kind: "ask", text: "Who was your first real listener?" },
     ],
   },
   {
     key: "notes",
     label: "Show notes",
-    short: "Show notes",
     blocks: [
       { kind: "title", text: "Episode 112 · Second albums" },
       {
@@ -173,8 +166,7 @@ export function PostsDemo() {
                 tabs.current[next]?.focus();
               }}
             >
-              <span className="mp__tab-long">{entry.label}</span>
-              <span className="mp__tab-short">{entry.short}</span>
+              <span>{entry.label}</span>
               <span className="mp__progress" aria-hidden="true" />
             </button>
           );
@@ -244,9 +236,6 @@ function Line({ block, index }: { block: Block; index: number }) {
       break;
     case "point":
       content = <p className="mp__point">{block.text}</p>;
-      break;
-    case "ask":
-      content = <p className="mp__ask">{block.text}</p>;
       break;
     default:
       content = <p className="mp__para">{block.text}</p>;

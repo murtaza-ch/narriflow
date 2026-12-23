@@ -1,86 +1,82 @@
 import { describe, expect, test } from "bun:test";
 import {
   ALL_TEXT_OUTPUT_TYPES,
-  contentSuiteLlmResponseSchema,
-  contentSuiteLlmResponseSchemaForTypes,
+  answerJsonSchema,
+  CONTENT_REWRITE_NOTE_MAX,
+  contentAssetSchema,
+  contentAssetText,
+  contentBriefSchema,
+  contentChapterLines,
+  contentClock,
+  contentDraftSchemas,
   generateContentSuiteRequestSchema,
   TEXT_OUTPUT_TYPE_LABELS,
 } from ".";
 
-describe("content-suite validators", () => {
-  test("generate request defaults to all text output types", () => {
-    const parsed = generateContentSuiteRequestSchema.parse({});
-    expect(parsed.types).toEqual(ALL_TEXT_OUTPUT_TYPES);
+const accepts = (request: unknown) => generateContentSuiteRequestSchema.safeParse(request).success;
+
+describe("what may be asked for", () => {
+  test("no types means every format, and every format has a label", () => {
+    expect(generateContentSuiteRequestSchema.parse({}).types).toEqual([...ALL_TEXT_OUTPUT_TYPES]);
+    expect(Object.keys(TEXT_OUTPUT_TYPE_LABELS)).toEqual([...ALL_TEXT_OUTPUT_TYPES]);
   });
 
-  test("every text output type has a label", () => {
-    for (const type of ALL_TEXT_OUTPUT_TYPES) {
-      expect(TEXT_OUTPUT_TYPE_LABELS[type]).toBeTruthy();
+  test("a format may be asked for once, and only ones that exist", () => {
+    expect(accepts({ types: ["blog_post", "blog_post"] })).toBe(false);
+    expect(accepts({ types: ["newsletter_excerpt"] })).toBe(false);
+    expect(accepts({ types: [] })).toBe(false);
+  });
+
+  test("a note says what to change about one format", () => {
+    expect(generateContentSuiteRequestSchema.parse({ types: ["newsletter"], note: "  shorter " }).note).toBe("shorter");
+    expect(accepts({ types: ["newsletter", "blog_post"], note: "shorter" })).toBe(false);
+    expect(accepts({ note: "shorter" })).toBe(false);
+    expect(accepts({ types: ["newsletter"], note: "x".repeat(CONTENT_REWRITE_NOTE_MAX + 1) })).toBe(false);
+  });
+});
+
+describe("a stored piece", () => {
+  const stored = { id: "11111111-1111-4111-8111-111111111111", projectId: "22222222-2222-4222-8222-222222222222", createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:00:00.000Z" };
+
+  test("holds the content of its own format", () => {
+    expect(contentAssetSchema.safeParse({ ...stored, type: "x_thread", content: { posts: ["One"] } }).success).toBe(true);
+    expect(contentAssetSchema.safeParse({ ...stored, type: "x_thread", content: { body: "One" } }).success).toBe(false);
+    expect(contentAssetSchema.safeParse({ ...stored, type: "x_thread", content: { posts: [] } }).success).toBe(false);
+  });
+});
+
+describe("a piece as text", () => {
+  test("clocks are written the way YouTube reads chapter marks", () => {
+    expect([0, 65.9, 599, 3727].map(contentClock)).toEqual(["0:00", "1:05", "9:59", "1:02:07"]);
+    expect(contentChapterLines([{ startSec: 0, title: "Start" }, { startSec: 75, title: "The fire" }])).toBe("0:00 Start\n1:15 The fire");
+  });
+
+  test("each format reads as it will be pasted, with empty parts left out", () => {
+    expect(contentAssetText({ type: "blog_post", content: { title: "Opening night", body: "He came early." } })).toBe("# Opening night\n\nHe came early.");
+    expect(contentAssetText({ type: "x_thread", content: { posts: ["One", "Two"] } })).toBe("One\n\nTwo");
+    expect(contentAssetText({ type: "newsletter", content: { subject: "Early", preview: "", body: "He came early." } })).toBe("Subject: Early\n\nHe came early.");
+    expect(contentAssetText({ type: "show_notes", content: { title: "Ep 1", summary: "A night.", chapters: [], takeaways: ["Cook first."], mentioned: [] } })).toBe("Ep 1\n\nA night.\n\nTakeaways\n- Cook first.");
+    expect(contentAssetText({ type: "quote_cards", content: { quotes: [{ text: "Cook first.", speaker: "Dana", startSec: 3 }, { text: "Eat.", speaker: null, startSec: 9 }] } })).toBe('"Cook first."\nDana\n\n"Eat."');
+  });
+});
+
+describe("what the models are asked to answer", () => {
+  /** Strict JSON answers need every object closed and every key required. */
+  function looseObjects(schema: unknown, path = "answer"): string[] {
+    if (Array.isArray(schema)) return schema.flatMap((item, index) => looseObjects(item, `${path}[${index}]`));
+    if (typeof schema !== "object" || schema === null) return [];
+    const node = schema as Record<string, unknown>;
+    const keys = Object.keys((node.properties as object | undefined) ?? {});
+    const loose = node.type === "object" && (node.additionalProperties !== false || keys.some((key) => !(node.required as string[]).includes(key)));
+    return [...(loose ? [path] : []), ...Object.entries(node).flatMap(([key, value]) => looseObjects(value, `${path}.${key}`))];
+  }
+
+  test("every answer schema is strict all the way down", () => {
+    for (const schema of [contentBriefSchema, ...Object.values(contentDraftSchemas)]) {
+      const answer = answerJsonSchema(schema);
+      expect(answer).toMatchObject({ type: "object" });
+      expect(answer).not.toHaveProperty("$schema");
+      expect(looseObjects(answer)).toEqual([]);
     }
-  });
-
-  test("LLM response schema accepts well-formed assets", () => {
-    const parsed = contentSuiteLlmResponseSchema.safeParse({
-      assets: [
-        { type: "blog_post", title: "How we did it", body: "# Heading\n\nBody" },
-        { type: "x_thread", title: "Thread", body: "1/ Hook\n2/ Point" },
-      ],
-    });
-    expect(parsed.success).toBe(true);
-  });
-
-  test("LLM response schema rejects an unknown asset type", () => {
-    const parsed = contentSuiteLlmResponseSchema.safeParse({
-      assets: [{ type: "tiktok_script", title: "x", body: "y" }],
-    });
-    expect(parsed.success).toBe(false);
-  });
-
-  test("generate request rejects duplicate asset types", () => {
-    expect(
-      generateContentSuiteRequestSchema.safeParse({
-        types: ["blog_post", "blog_post"],
-      }).success,
-    ).toBe(false);
-  });
-
-  test.each([
-    ["empty", []],
-    [
-      "duplicate",
-      [
-        { type: "blog_post", title: "One", body: "Body" },
-        { type: "blog_post", title: "Two", body: "Body" },
-      ],
-    ],
-    ["missing", [{ type: "blog_post", title: "One", body: "Body" }]],
-    [
-      "extra",
-      [
-        { type: "blog_post", title: "One", body: "Body" },
-        { type: "quote_cards", title: "Extra", body: "Body" },
-      ],
-    ],
-  ])("exact response schema rejects %s asset sets", (_case, assets) => {
-    const schema = contentSuiteLlmResponseSchemaForTypes([
-      "blog_post",
-      "x_thread",
-    ]);
-    expect(schema.safeParse({ assets }).success).toBe(false);
-  });
-
-  test("exact response schema accepts a complete set in any order", () => {
-    const schema = contentSuiteLlmResponseSchemaForTypes([
-      "blog_post",
-      "x_thread",
-    ]);
-    expect(
-      schema.safeParse({
-        assets: [
-          { type: "x_thread", title: "Thread", body: "1/ Point" },
-          { type: "blog_post", title: "Article", body: "# Article" },
-        ],
-      }).success,
-    ).toBe(true);
   });
 });

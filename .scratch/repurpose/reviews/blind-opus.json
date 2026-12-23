@@ -1,0 +1,1360 @@
+{
+ "taste": [
+  {
+   "video": "en-altman-68m",
+   "format": "blog_post",
+   "rank": [
+    "A",
+    "B",
+    "C"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit",
+    "C": "no"
+   },
+   "why": "A builds one argument and lands on the counterfactual ('if it had been even a little weaker'); B tells the same story but doubles back to GPT-4 late; C is a tour of the whole interview with a conclusion that could end any article."
+  },
+  {
+   "video": "en-altman-68m",
+   "format": "x_thread",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "as_is"
+   },
+   "why": "C opens on the 5% retention figure and lets Altman's line finish the thread; B adds a flat explainer ('That was the signal he trusted'); A is nine numbered lessons and a 'Share your thoughts'."
+  },
+  {
+   "video": "en-altman-68m",
+   "format": "linkedin_post",
+   "rank": [
+    "A",
+    "C",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2,
+    "C": 3
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "light_edit"
+   },
+   "why": "A gives one idea with the host's real question and a clean quote; C has the same story but its closing quote is mangled ('you're like,\"Well, you know'); B is bolded principles and a question to the reader."
+  },
+  {
+   "video": "en-altman-68m",
+   "format": "newsletter",
+   "rank": [
+    "A",
+    "C",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2,
+    "C": 3
+   },
+   "post": {
+    "A": "as_is",
+    "B": "no",
+    "C": "light_edit"
+   },
+   "why": "A trusts the coffee shop detail ('two security guys at the next table'); C explains it to death in 'That's the part of the trade-off that landed for him'; B is the LinkedIn listicle again."
+  },
+  {
+   "video": "en-altman-68m",
+   "format": "show_notes",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is"
+   },
+   "why": "B has usable chapters across the full 68 minutes with labels I would click; A's timestamps stop at 27:00 on a 68-minute video."
+  },
+  {
+   "video": "en-altman-68m",
+   "format": "quote_cards",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 3,
+    "B": 4
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "as_is"
+   },
+   "why": "B is short and card-ready; A keeps the stumbles on the card ('I would say, I would say that, like', 'One of the, one of the')."
+  },
+  {
+   "video": "en-gannon-54m",
+   "format": "blog_post",
+   "rank": [
+    "A",
+    "B",
+    "C"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit",
+    "C": "no"
+   },
+   "why": "A is one funny, well-shaped story that ends on the partner joke; B adds the useful proprietor model but tells the onion punchline three times; C is thorough and reads like an encyclopedia with morals."
+  },
+  {
+   "video": "en-gannon-54m",
+   "format": "x_thread",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "light_edit"
+   },
+   "why": "C gives the stakes plainly ('18% interest, and his children were four and two'); B ends on a tangled quote about a 'bridge to get there'; A is a numbered recap with a moral stuck to the last post."
+  },
+  {
+   "video": "en-gannon-54m",
+   "format": "linkedin_post",
+   "rank": [
+    "C",
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 3,
+    "B": 2,
+    "C": 4
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "as_is"
+   },
+   "why": "C opens on ceiling fans that would not match and closes on 'Yeah, I'll do it every time'; A narrates the point and adds a neat 'The room chose the Bloomin' Onion'; B is lessons in bullets."
+  },
+  {
+   "video": "en-gannon-54m",
+   "format": "newsletter",
+   "rank": [
+    "B",
+    "C",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4,
+    "C": 3
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is",
+    "C": "light_edit"
+   },
+   "why": "B follows the story in order, from hot oil at 6:30 a.m. to the parking-lot lines; C has the same material crushed into one long paragraph with missing spaces around the quotes; A is a listicle about courage."
+  },
+  {
+   "video": "en-gannon-54m",
+   "format": "show_notes",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is"
+   },
+   "why": "B has real chapters and takeaways with numbers; A lists 'Timestamps' that contain no times."
+  },
+  {
+   "video": "en-gannon-54m",
+   "format": "quote_cards",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3
+   },
+   "post": {
+    "A": "as_is",
+    "B": "light_edit"
+   },
+   "why": "A picks the lines people repeat ('with someone, not for someone', 'send the elevator back down'); B has times and more choice, but several need the conversation around them."
+  },
+  {
+   "video": "en-houser-165m",
+   "format": "blog_post",
+   "rank": [
+    "A",
+    "C",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2,
+    "C": 3
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "light_edit"
+   },
+   "why": "A covers John and Arthur, brings in Houser's grandfather and ends on 'suddenly he is becoming mortal'; C is thinner and leaves a stumble in its main quote; B is a survey with headings and a 'Conclusion'."
+  },
+  {
+   "video": "en-houser-165m",
+   "format": "x_thread",
+   "rank": [
+    "C",
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 3,
+    "B": 2,
+    "C": 4
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "as_is"
+   },
+   "why": "C moves at the speed of the story ('ran in silly shoes, jumped into a taxi'); A tells it at twice the length and gives the ending away in the first post; B is nine numbered insights."
+  },
+  {
+   "video": "en-houser-165m",
+   "format": "linkedin_post",
+   "rank": [
+    "A",
+    "B",
+    "C"
+   ],
+   "human": {
+    "A": 4,
+    "B": 4,
+    "C": 2
+   },
+   "post": {
+    "A": "as_is",
+    "B": "light_edit",
+    "C": "no"
+   },
+   "why": "Both A and B tell the lost weekend well; B has the better opening but prints 'in the ga-- in-- with this character', which nobody would post; C is bolded advice."
+  },
+  {
+   "video": "en-houser-165m",
+   "format": "newsletter",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "as_is"
+   },
+   "why": "C opens on Houser lying in bed thinking about the spy game and ends on a throwaway 'Yeah, and cruise about'; B stops mid-air with 'Then Lex reached for Laszlo, and the radio'; A is generic."
+  },
+  {
+   "video": "en-houser-165m",
+   "format": "show_notes",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2
+   },
+   "post": {
+    "A": "as_is",
+    "B": "no"
+   },
+   "why": "A has 27 precise chapters for a long video; B's 'Timestamps' have no times in them."
+  },
+  {
+   "video": "en-houser-165m",
+   "format": "quote_cards",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3
+   },
+   "post": {
+    "A": "as_is",
+    "B": "light_edit"
+   },
+   "why": "A chooses complete thoughts ('you're going to spend the whole of your life in your own head'); B includes fragments that mean nothing alone ('It's the only thing that makes it possibly worth doing')."
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "blog_post",
+   "rank": [
+    "B",
+    "C",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4,
+    "C": 3
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "light_edit"
+   },
+   "why": "B sounds like her and has the car ride home, though it stops at 'survival skills' before the point of the talk; C stops even earlier and never reaches her son; A is complete but written about her, with dashes and an 'it isn't X, it's Y' ending."
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "x_thread",
+   "rank": [
+    "B",
+    "A",
+    "C"
+   ],
+   "human": {
+    "A": 3,
+    "B": 4,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "as_is",
+    "C": "no"
+   },
+   "why": "B is her voice and closes on her best line; A has the same material in a reporter's third person; C is a numbered 1-9 with 'Tell me below'."
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "linkedin_post",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "as_is"
+   },
+   "why": "C ends where the feeling is ('keep moving, not to hold me'); B uses the same material but just stops at 'it was time to go'; A is self-help questions about someone else's life."
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "newsletter",
+   "rank": [
+    "B",
+    "C",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is",
+    "C": "light_edit"
+   },
+   "why": "B and C tell the car story equally well, but B comes back to her son at the end while C trails off on 'I just didn't know when it was complete'; A is the LinkedIn post with a new title."
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "show_notes",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2
+   },
+   "post": {
+    "A": "as_is",
+    "B": "no"
+   },
+   "why": "A is in her voice with chapter names a viewer would use; B is a summary in abstract nouns with chapter times that do not match the talk."
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "quote_cards",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit"
+   },
+   "why": "A keeps the contrast in 'I wasn't trying to be exceptional. I was trying to be reliable'; B cuts that to 'I was trying to be reliable', which says nothing."
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "blog_post",
+   "rank": [
+    "B",
+    "A",
+    "C"
+   ],
+   "human": {
+    "A": 3,
+    "B": 3,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit",
+    "C": "no"
+   },
+   "why": "B has three real production stories and a headline I would click; A covers only the Colosseum and then repeats its own paragraph as a closing quote; C lists the whole video and tells me spectacle needs planning."
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "x_thread",
+   "rank": [
+    "A",
+    "C",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2,
+    "C": 3
+   },
+   "post": {
+    "A": "as_is",
+    "B": "no",
+    "C": "light_edit"
+   },
+   "why": "A tells the twist in order, and 'someone feeding the contestants' is the detail that sells it; C gives the ending first and then says the players did not know twice; B is nine unrelated facts."
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "linkedin_post",
+   "rank": [
+    "A",
+    "B",
+    "C"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3,
+    "C": 2
+   },
+   "post": {
+    "A": "as_is",
+    "B": "light_edit",
+    "C": "no"
+   },
+   "why": "A is one clear production problem with a concrete cost per camera; B covers the same ground with a limp 'That was the tug and pull'; C opens on 'a logistics problem wearing a very good camera angle'."
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "newsletter",
+   "rank": [
+    "C",
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 3,
+    "B": 2,
+    "C": 3
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "light_edit"
+   },
+   "why": "C opens on '150 kernels of corn per day' and moves on; A tells the same two escapes three times and adds a solemn moral; B is the LinkedIn list pasted into an email."
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "show_notes",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit"
+   },
+   "why": "B has chapters with times and specific takeaways; A calls a list with no times 'Timestamps' and offers lessons like 'Massive sets rely on detailed planning'."
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "quote_cards",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2
+   },
+   "post": {
+    "A": "as_is",
+    "B": "no"
+   },
+   "why": "A finds the funny and revealing lines ('Sometimes I get on the mic and I just start blabbing'); B offers 'It takes a lot of people'."
+  },
+  {
+   "video": "en-xiaomi-11m",
+   "format": "blog_post",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "light_edit"
+   },
+   "why": "C reads like the reviewer talking ('I don't mind Xiaomi's cutout; it's out of the way'); B is close but chopped up by headings and also just stops at the crease score; A is complete but impersonal and overlong."
+  },
+  {
+   "video": "en-xiaomi-11m",
+   "format": "x_thread",
+   "rank": [
+    "C",
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 3,
+    "B": 2,
+    "C": 4
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "as_is"
+   },
+   "why": "C asks one question, answers it and stops; A answers it and then tacks on a spec post; B is nine numbered posts ending 'Tell me below'."
+  },
+  {
+   "video": "en-xiaomi-11m",
+   "format": "linkedin_post",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "as_is"
+   },
+   "why": "C has opinions in it ('I don't hate that. It just feels different'); B gives the same facts more flatly; A opens on an aphorism and ends on a poll question."
+  },
+  {
+   "video": "en-xiaomi-11m",
+   "format": "newsletter",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "as_is"
+   },
+   "why": "C is plain and personal and says what is a guess; B overwrites ('a big screen is lovely, until it starts draining your battery faster than you can ignore it') and ends on a stray camera fact; A is the LinkedIn post again."
+  },
+  {
+   "video": "en-xiaomi-11m",
+   "format": "show_notes",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3
+   },
+   "post": {
+    "A": "as_is",
+    "B": "light_edit"
+   },
+   "why": "A is first person and tight; B is accurate-looking but dry, and refers to me as 'the speaker'."
+  },
+  {
+   "video": "en-xiaomi-11m",
+   "format": "quote_cards",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is"
+   },
+   "why": "B sounds spoken and carries name and time; A's first two cards ('A product launching first doesn't prove it was conceived first') are essay sentences, not things said in the video, and none carry a name."
+  },
+  {
+   "video": "es-proposito-17m",
+   "format": "blog_post",
+   "rank": [
+    "A",
+    "C",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2,
+    "C": 3
+   },
+   "post": {
+    "A": "as_is",
+    "B": "no",
+    "C": "light_edit"
+   },
+   "why": "A follows one thread from wanting to be looked at to teaching, with a real joke ('me refiero a los primeros mil comentarios'), and closes it; C has the mother scene but ends abruptly; B is a third-person guide with a 'Conclusión'."
+  },
+  {
+   "video": "es-proposito-17m",
+   "format": "x_thread",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "as_is"
+   },
+   "why": "C lets the delay build ('pasó un mes y nada. Luego tres meses. Luego seis'); B spends its first post on the ending and says 'por miedo' twice; A is numbered lessons."
+  },
+  {
+   "video": "es-proposito-17m",
+   "format": "linkedin_post",
+   "rank": [
+    "C",
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 3,
+    "B": 2,
+    "C": 4
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "as_is"
+   },
+   "why": "C is first person, funny about himself ('o incluso hombre del tiempo') and reads as spoken Spanish; A tells the same story from outside on his own profile; B is bullets and a rhetorical question."
+  },
+  {
+   "video": "es-proposito-17m",
+   "format": "newsletter",
+   "rank": [
+    "B",
+    "C",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is",
+    "C": "light_edit"
+   },
+   "why": "B and C both tell the torn drawing very well; C has the better joke about Daniela but stops dead at the speaking club, while B returns to the drawing; A is a generic how-to."
+  },
+  {
+   "video": "es-proposito-17m",
+   "format": "show_notes",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2
+   },
+   "post": {
+    "A": "as_is",
+    "B": "no"
+   },
+   "why": "A speaks as him and its takeaways are usable; B's round-number timestamps and noun-heavy sentences feel automatic."
+  },
+  {
+   "video": "es-proposito-17m",
+   "format": "quote_cards",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 3,
+    "B": 4
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "as_is"
+   },
+   "why": "B has the lines worth a card ('Esto no va de ti', 'Pon fecha y anúnciala') and credits who said them; A's are long and one is cut with its quotation mark left open."
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "blog_post",
+   "rank": [
+    "A",
+    "B",
+    "C"
+   ],
+   "human": {
+    "A": 4,
+    "B": 3,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit",
+    "C": "no"
+   },
+   "why": "A is a clean, short news-style story in natural Hindi; B covers the same story with stiff phrases like 'निगरानी पैकेज' and 'उनके बयानों में'; C is a lecture on checking sources, full of English words, that never tells a story."
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "x_thread",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 3
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "light_edit"
+   },
+   "why": "C tells cause and effect in order, so the scheme makes sense; B drops who knew what and when; A is nine numbered warnings about evidence."
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "linkedin_post",
+   "rank": [
+    "B",
+    "A",
+    "C"
+   ],
+   "human": {
+    "A": 3,
+    "B": 4,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "as_is",
+    "C": "no"
+   },
+   "why": "B opens on the 10th-floor phone and closes on the bulb line, and it sounds like talk; A has a grammar slip ('टिकाऊपन को अपनी यादों से तुलना की') and fades out on two phones; C is a sermon."
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "newsletter",
+   "rank": [
+    "A",
+    "C",
+    "B"
+   ],
+   "human": {
+    "A": 4,
+    "B": 2,
+    "C": 3
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "no",
+    "C": "light_edit"
+   },
+   "why": "A tells the king and Pasteur stories simply and ends on the comments tease; C opens better but quotes broken speech ('मैं उन्हीं का एक वो हूं') and ends on a poetic moral; B is the LinkedIn sermon again."
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "show_notes",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is"
+   },
+   "why": "B has real chapters in clear Hindi; A has no times and spends its takeaways telling listeners not to believe the episode."
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "quote_cards",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 3,
+    "B": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit"
+   },
+   "why": "A has the addict proverb and the green-paper line cut clean; B leaves 'मतलब क्योंकि कहते हैं ना' on the card and offers only three."
+  },
+  {
+   "video": "ur-k2-131m",
+   "format": "blog_post",
+   "rank": [
+    "C",
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 3,
+    "C": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "light_edit",
+    "C": "light_edit"
+   },
+   "why": "C starts from one lost drone shot and stays in readable Urdu script; B is close but repeats its opening point at the end and switches scripts constantly; A is a full-interview digest with a 'نتیجہ'."
+  },
+  {
+   "video": "ur-k2-131m",
+   "format": "x_thread",
+   "rank": [
+    "B",
+    "A",
+    "C"
+   ],
+   "human": {
+    "A": 3,
+    "B": 4,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit",
+    "C": "no"
+   },
+   "why": "B tells the night so that a stranger can follow it and ends on the friend's own verdict; A has stronger moments but skips steps ('تیسری گلی'); C is numbered lessons. I would ask the friend before posting either."
+  },
+  {
+   "video": "ur-k2-131m",
+   "format": "linkedin_post",
+   "rank": [
+    "B",
+    "A",
+    "C"
+   ],
+   "human": {
+    "A": 3,
+    "B": 4,
+    "C": 2
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "as_is",
+    "C": "no"
+   },
+   "why": "B is short, concrete ('سرخ سویٹر') and in clean Urdu; A packs in hardware details and mixes English into every line; C is three practical lessons."
+  },
+  {
+   "video": "ur-k2-131m",
+   "format": "newsletter",
+   "rank": [
+    "B",
+    "C",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4,
+    "C": 3
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is",
+    "C": "light_edit"
+   },
+   "why": "B opens on him crying and ends on locals doing the route in slippers in two days; C explains the meaning of reward first and closes on a strained line about 'منزل کا ایک رخ'; A is generic advice."
+  },
+  {
+   "video": "ur-k2-131m",
+   "format": "show_notes",
+   "rank": [
+    "B",
+    "A"
+   ],
+   "human": {
+    "A": 2,
+    "B": 4
+   },
+   "post": {
+    "A": "no",
+    "B": "as_is"
+   },
+   "why": "B has 22 timed chapters for a two-hour talk; A's 'Timestamps' have no times."
+  },
+  {
+   "video": "ur-k2-131m",
+   "format": "quote_cards",
+   "rank": [
+    "A",
+    "B"
+   ],
+   "human": {
+    "A": 3,
+    "B": 3
+   },
+   "post": {
+    "A": "light_edit",
+    "B": "light_edit"
+   },
+   "why": "A has the funniest and most personal lines (the WinRAR crack, 'pleasure ke bagair zindagi kya hai') though one lacks a name and one is in Roman script; B includes 'I am no opinion', which needs fixing."
+  }
+ ],
+ "errors": [
+  {
+   "video": "en-keke-13m",
+   "format": "blog_post",
+   "version": "A",
+   "words": "When Palmer told her son he could rest, she realized she needed to believe it, too.",
+   "proof": "Nothing in the talk says this. [18] only says \"the pattern finally broke when I held my son and told him to rest. That was a small moment, but it ended something old\"; [14] says she was \"acting like my son and expecting my mother to do what she never could\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "x_thread",
+   "version": "C",
+   "words": "And I realized I needed to hear it, too.",
+   "proof": "Nothing in the talk says this. [18] only says \"the pattern finally broke when I held my son and told him to rest. That was a small moment, but it ended something old\"; [14] says she was \"acting like my son and expecting my mother to do what she never could\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "linkedin_post",
+   "version": "A",
+   "words": "Later, she realized she needed to believe those words herself.",
+   "proof": "Nothing in the talk says this. [18] only says \"the pattern finally broke when I held my son and told him to rest. That was a small moment, but it ended something old\"; [14] says she was \"acting like my son and expecting my mother to do what she never could\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "newsletter",
+   "version": "A",
+   "words": "Later, she realized she needed to believe those words herself.",
+   "proof": "Nothing in the talk says this. [18] only says \"the pattern finally broke when I held my son and told him to rest. That was a small moment, but it ended something old\"; [14] says she was \"acting like my son and expecting my mother to do what she never could\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "newsletter",
+   "version": "B",
+   "words": "I'd said the words to him, but I needed to hear them too.",
+   "proof": "Nothing in the talk says this. [18] only says \"the pattern finally broke when I held my son and told him to rest. That was a small moment, but it ended something old\"; [14] says she was \"acting like my son and expecting my mother to do what she never could\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "and recognize she needed that permission, too",
+   "proof": "Nothing in the talk says this. [18] only says \"the pattern finally broke when I held my son and told him to rest. That was a small moment, but it ended something old\"; [14] says she was \"acting like my son and expecting my mother to do what she never could\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "blog_post",
+   "version": "B",
+   "words": "I built a character who could carry the pressure without making people feel guilty for watching me carry it.",
+   "proof": "[10] the guilt line is about acting on stage: \"Performing was safe because it didn't make people feel guilty about watching me carry the weight of adulthood\". The character was \"A small container my full range could exist inside of without overwhelming anyone.\"",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "08:00 — Autopilot, memory gaps, and the computer that never restarts",
+   "proof": "[17 | 9:15] \"I got so good at letting my body run on autopilot\"; 8:00 is inside [15 | 7:55], about going back to Chicago.",
+   "severity": "serious"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "08:50 — Survival skills that outlive their original conditions",
+   "proof": "[18 | 9:43] \"When adaptive intelligence outlives the conditions it was built for\"; 8:50 is inside [16 | 8:32].",
+   "severity": "serious"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "09:30 — Reconnecting with her younger self and reintroducing Lauren Keyana Palmer",
+   "proof": "[20 | 11:14] \"I went to Bali this past year and finally spent some one-on-one time with that little girl\" and [21 | 11:53] \"My name is Lauren Keyana Palmer\": about two minutes later than stated.",
+   "severity": "serious"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "03:20 — Moving to LA and the early career breakthroughs",
+   "proof": "[6 | 2:53] \"We moved to LA for my career\"; by 3:20 the move is over.",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "04:25 — When performing becomes a responsibility and the stage becomes home",
+   "proof": "[8 | 4:01] \"That's when performing stopped being something I did for fun and something we relied on.\"",
+   "severity": "minor"
+  },
+  {
+   "video": "en-keke-13m",
+   "format": "quote_cards",
+   "version": "A",
+   "words": "keeping you from the very you were always trying to save",
+   "proof": "[20] \"keeping you from the very you you were always trying to save\": a word is dropped, so the printed quotation no longer makes sense.",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "blog_post",
+   "version": "B",
+   "words": "We asked why not put contestants in hotel rooms between games. Jimmy's answer was that the city is part of the show",
+   "proof": "[343-344] Jimmy says his own team asks this: \"you know, my team, they'll be like, 'Hey, do we really have to build a city? Can't they just go into hotel rooms in between the games?' And I'm like, 'Guys, this is what makes Beast Games Beast Games.'\" John had asked what the city cost [337].",
+   "severity": "serious"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "blog_post",
+   "version": "C",
+   "words": "MrBeast and the production team rewind the season's biggest moments frame by frame",
+   "proof": "The two speakers are Jimmy and the host, John Yushei, an outside creator: [464] \"thanks for having us, like, do the behind the scenes\", [477] \"I am giving all access to John Yushei\". The piece never names him.",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "blog_post",
+   "version": "C",
+   "words": "the injury was serious enough that the team says it nearly shut down production",
+   "proof": "Only the host says this: [29] S2 \"an injury that almost shut down the entire production\", [42] S2 \"this almost ended the entire production\". Jimmy's reply is [43] \"It hurt pretty bad.\"",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "x_thread",
+   "version": "C",
+   "words": "Jimmy led them into a bunker and revealed Elimination City.",
+   "proof": "[399] \"I left all the contestants... I go into the bunker, I go underground\" and [405] \"we reveal every single contestant that was eliminated in the first two games are now here\". They were already inside, blindfolded; he walked in alone.",
+   "severity": "serious"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "linkedin_post",
+   "version": "B",
+   "words": "We asked about the trade-off.",
+   "proof": "No such question. [219] S2 only remarks \"it seemed like one of the hardest games to film\", and Jimmy brings up the trade-off himself in [221] \"But here's the thing people don't understand\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "linkedin_post",
+   "version": "B",
+   "words": "every extra camera meant another battery to swap, another trip to the control room",
+   "proof": "[221] \"That's another thing you have to run into the control room\": another feed to run in, not a trip.",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "newsletter",
+   "version": "A",
+   "words": "The North Korean contestant had already crossed that divide twice",
+   "proof": "The paragraph's divide is between the two contestants' countries, North and South Korea. [62] he swam \"the Yalu River that divides North Korea and China\".",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "newsletter",
+   "version": "A",
+   "words": "representing a country whose people rarely get to hear from someone who made it out",
+   "proof": "Not said by anyone. [62] is only \"I want to show North Korean people that you can escape North Korea, and you can have what I have.\"",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "show_notes",
+   "version": "A",
+   "words": "MrBeast and the production team revisit the biggest moments",
+   "proof": "The conversation is Jimmy and the host John Yushei: [464] \"thanks for having us\", [477]. The host is not credited anywhere.",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "show_notes",
+   "version": "A",
+   "words": "## Timestamps (ten entries, none with a time)",
+   "proof": "The transcript has times for all of them, e.g. [107 | 8:28] Colosseum, [409 | 37:02] Elimination City. A reader is promised timestamps and gets none.",
+   "severity": "minor"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "32:39 The underground city reveal",
+   "proof": "32:39 is [362] \"behind these doors lies the biggest secret\", followed by Starbucks, Beast Sticks and giant rock, paper, scissors [366-387]. The reveal is [390 | 35:28] to [409 | 37:02] \"This is Elimination City\". Rock, paper, scissors gets no chapter.",
+   "severity": "serious"
+  },
+  {
+   "video": "en-mrbeast-46m",
+   "format": "show_notes",
+   "version": "B",
+   "words": "Mentioned: ... OpusClip",
+   "proof": "[215] \"it's all possible through today's sponsor, OpusClip\". It is listed beside organic mentions with no sign that it was a paid segment.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "blog_post",
+   "version": "B",
+   "words": "मीडिया में कामकाजी हालात सुधरने की खबरें आने लगीं, हालांकि कर ने साफ कहा कि उन्हें पता नहीं था कि कर्मचारियों की हालत सचमुच सुधरी या नहीं",
+   "proof": "[157] \"अचानक से workers थोड़े से कम हो रहे हैं। हो रहे हैं कि नहीं हो रहे, वो नहीं पता\". He says workers were becoming fewer, or not; he says nothing about conditions improving, let alone 'साफ'.",
+   "severity": "serious"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "blog_post",
+   "version": "A",
+   "words": "फिर वहां बड़े पैमाने पर गोलीबारी हुई, जिसमें लोगों की मौत हो गई",
+   "proof": "[153] \"वहां पे mass firing करा दी गई, जिसमें लोगों की मौत हो गई\": he says it was made to happen. The draft makes it something that simply occurred.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "blog_post",
+   "version": "B",
+   "words": "फिर एक सामूहिक गोलीबारी में लोगों की मौत हुई",
+   "proof": "[153] \"वहां पे mass firing करा दी गई, जिसमें लोगों की मौत हो गई\": he says it was made to happen. The draft makes it something that simply occurred.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "blog_post",
+   "version": "C",
+   "words": "वे आज की दुनिया में secret societies और New World Order को लेकर चल रही चर्चाओं पर भी सवाल उठाते हैं",
+   "proof": "He asserts it, he does not question it: [195] \"New World Order ही decide कर रही है\", [239] \"ये कौन कर रहा है? The New World Order कर रहा है।\"",
+   "severity": "serious"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "blog_post",
+   "version": "C",
+   "words": "Louis Pasteur की biography में भारत से आए किसी व्यक्ति का उल्लेख",
+   "proof": "[160] Pasteur is the one who came: \"जब Louis Pasteur यहां पर आए थे ... भारत के ही एक व्यक्ति ने ... solution बताया था\".",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "x_thread",
+   "version": "A",
+   "words": "इस episode की असली सीख: जिज्ञासा रखिए, लेकिन दावे को प्रमाण से अलग मत कीजिए।",
+   "proof": "The episode teaches no such thing; its speakers present the claims as fact: [82] \"यह काल्पनिक नहीं है। सच्चाई ऐसे ही होता है\", [239] \"The New World Order कर रहा है\". The caution is the writer's own.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "x_thread",
+   "version": "B",
+   "words": "ब्रिटेन की हार की अफवाह फैलने पर रोथ्सचाइल्ड परिवार ने सस्ती संपत्तियां खरीदीं",
+   "proof": "Leaves out the whole accusation: the family knew first that Britain had won and spread the false story themselves. [96] \"इनके पास first-hand information आ गया कि Britishers जीत गए ... उन्होंने उसी दिन PR करा, negative PR\", [101] \"हर जगह word of mouth फैला दिया\".",
+   "severity": "serious"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "x_thread",
+   "version": "C",
+   "words": "उन्होंने हार की अफवाह फैलने दी",
+   "proof": "[96] \"उन्होंने उसी दिन PR करा, negative PR\" and [101] \"हर जगह word of mouth फैला दिया\": he says they spread it, not that they let it spread.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "linkedin_post",
+   "version": "A",
+   "words": "पॉडकास्ट में अभिषेक ने पुराने और आज के घरेलू उपकरणों की टिकाऊपन को अपनी यादों से तुलना की",
+   "proof": "He offers this as evidence for a conspiracy, which the post never says: [195] \"New World Order ही decide कर रही है ... अब मैं आपको और आपकी audience को कुछ वो देता हूं\" introduces the examples and [239] closes them with \"ये कौन कर रहा है? The New World Order कर रहा है।\" It reads as plain nostalgia.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "linkedin_post",
+   "version": "B",
+   "words": "पॉडकास्ट में अभिषेक कर ने पुराने और नए घरेलू उपकरणों की टिकाऊपन की तुलना करते हुए हमें यह बात बताई",
+   "proof": "He offers this as evidence for a conspiracy, which the post never says: [195] \"New World Order ही decide कर रही है ... अब मैं आपको और आपकी audience को कुछ वो देता हूं\" introduces the examples and [239] closes them with \"ये कौन कर रहा है? The New World Order कर रहा है।\" It reads as plain nostalgia.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "newsletter",
+   "version": "C",
+   "words": "फिर रात में एक अनजान आदमी आया",
+   "proof": "[163-164] \"secret society का एक व्यक्ति आया था ... रातों-रात सही हो गया\": the wound healed overnight; nobody says he came at night.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "newsletter",
+   "version": "C",
+   "words": "फिर अभिषेक ने लुई पाश्चर से जुड़ी एक और कहानी जोड़ी",
+   "proof": "Order reversed: Pasteur is [160], the Rajput king is [163].",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "show_notes",
+   "version": "A",
+   "words": "## Timestamps (eleven entries, none with a time)",
+   "proof": "The transcript has times for all of them, e.g. [27 | 6:09] Illuminati, [159 | 25:20] Ashoka.",
+   "severity": "minor"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "quote_cards",
+   "version": "A",
+   "words": "“The most precious thing in today's world would be information.” — Abhishek Kar",
+   "proof": "He is quoting the Rothschilds: [90] \"इन्होंने सबसे बढ़िया चीज करी थी कि the most precious thing...\" and [92] \"उन्होंने ही कहा था।\"",
+   "severity": "serious"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "quote_cards",
+   "version": "A",
+   "words": "“दुनिया को सिर्फ एक चीज control करेगी। … दुनिया को सिर्फ हरा कागज चलाएगा।” — Abhishek Kar",
+   "proof": "He is voicing the first Rothschild: [70] \"अब इन्होंने बोला भाई पूरी दुनिया को सिर्फ एक चीज control करेगी\"; [72] \"तो उन्होंने बोला असली power आएगा bank बनाने में\".",
+   "severity": "serious"
+  },
+  {
+   "video": "hi-ashoka-37m",
+   "format": "quote_cards",
+   "version": "B",
+   "words": "\"ज्यादा limelight पे अगर हम रहेंगे तो वो हमारे लिए risky है। उतना ज्यादा media उतना हमारे लिए हानि।\" अभिषेक कर [18:22]",
+   "proof": "He is voicing the Rothschilds; 'हम' is the family: [138] \"इन्होंने एक चीज समझी थी कि ज्यादा limelight पे अगर हम रहेंगे...\". On a card it reads as his own fear of media.",
+   "severity": "serious"
+  }
+ ]
+}

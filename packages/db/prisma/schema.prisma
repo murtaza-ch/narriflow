@@ -20,7 +20,8 @@ enum OutputType {
   audiogram
   linkedin_carousel
   x_thread
-  newsletter_excerpt
+  linkedin_post
+  newsletter
   blog_post
   show_notes
   quote_cards
@@ -560,8 +561,8 @@ model ContentAsset {
   id        String     @id @default(uuid()) @db.Uuid
   projectId String     @db.Uuid
   type      OutputType
-  title     String
-  body      String
+  /// The piece in its format's own shape (contentAssetContentSchemas[type]).
+  content   Json
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
 

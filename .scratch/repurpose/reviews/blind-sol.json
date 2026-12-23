@@ -1,0 +1,1352 @@
+{
+  "taste": [
+    {
+      "video": "en-altman-68m",
+      "format": "blog_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 4,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B carries the hidden GPT-4 interval through to a specific decision instead of broadening into a leadership profile."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "C gets from a bad retention figure to the people behind it in the fewest moves."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "linkedin_post",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "The demo-day exchange in A explains where ambition comes from, and its quotation is easier to read than C’s."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "newsletter",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "A lets the neighboring security guards finish the coffee-shop story without explaining the image again."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B gives the listener searchable chapter names and the memorable prototype result, while A’s round times are hard to trust."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is"
+      },
+      "why": "B reads like selected card copy, while A still sounds like someone reading raw speech aloud."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "blog_post",
+      "rank": [
+        "A",
+        "B",
+        "C"
+      ],
+      "human": {
+        "A": 5,
+        "B": 4,
+        "C": 3
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "A makes the fans, petty cash and onion pay off in the partner’s joke, while B wanders into the proprietor deal."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "C’s interest rate and the children’s ages make the decision tangible without turning the thread into a career digest."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "as_is"
+      },
+      "why": "C earns the Bloomin’ Onion punchline and lets the two partners have the last word."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "newsletter",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "B has the pace of a story told over a counter, while C’s jammed dialogue punctuation gets in the way."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B provides chapter landmarks as well as takeaways, while A promises timestamps and supplies topics."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 4
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit"
+      },
+      "why": "A’s elevator line has a voice and a memorable image, while B makes me sort through longer transcribed selections."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "blog_post",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A keeps the design problem in view and makes the contrast between John’s sudden death and Arthur’s decline worth the extra space."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "x_thread",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "as_is",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A leaves in the third man and Houser’s uncertainty about the encounter, which makes its Cartagena story feel told rather than pitched."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 5,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B builds from the missed draft to the two scenes that made Niko work, though the last quote needs a transcript edit."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C explains the conflict between orders and roaming through play, then ends on Houser’s dry agreement."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A gives listeners specific chapter doors such as Gavin and the Strange Man, while B’s timestamp list cannot be used to seek."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A offers several quotable thoughts with a way to find them, while B leaves “It’s the only thing” without a referent."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "blog_post",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "B connects the shared bedrooms and the car ride, making the cost of the job felt in two scenes."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "x_thread",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 5,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is",
+        "C": "no"
+      },
+      "why": "B sounds like someone remembering what staying useful cost her, while C supplies a prompt instead of trusting her final line."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "C carries the car scene through to what happened with her mother, while B cuts away as that scene starts to pay off."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C lets one sleepless hour lead back into the family history and ends in Palmer’s uncertainty."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A’s short chapters track the arc toward meeting the girl she left behind, while B reads like an abstract."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 4,
+        "B": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is"
+      },
+      "why": "B’s “I’ve got you” and the final three generations give the cards range without crowding them."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "blog_post",
+      "rank": [
+        "A",
+        "B",
+        "C"
+      ],
+      "human": {
+        "A": 5,
+        "B": 4,
+        "C": 3
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "A sticks with the overnight reset and lets three hours of teardown explain the scale."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "x_thread",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A marks the spoiler and tells the logistical story in steps, while C gives the twist away in its opening."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 5,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is",
+        "C": "no"
+      },
+      "why": "B moves from where a camera operator can stand to the work each camera adds, so the technical detail earns its space."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "newsletter",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A keeps the contestant’s reason for speaking central, while C shifts focus to another contestant’s pressure."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B points viewers to the underground reveal and Jeff’s turn as host, while A offers a recap with no times."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A has observations about storytelling and editing that sound like this producer, while B’s short lines need the surrounding scene."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "blog_post",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C makes 30 grams matter in the hand and keeps the battery and camera guesses visibly provisional."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "x_thread",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "as_is",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A gives a plausible supply-chain explanation and explicitly says the dates cannot prove it."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "C’s “I don’t hate that” sounds like a reviewer trying a hinge, rather than a buyer’s-guide checklist."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C holds to one useful question about weight and battery and keeps the personal impressions distinct from estimates."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A’s chapters are easier to scan and its heading tells me why to watch."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B has the reviewer’s cadence and gives me a source for each line, while A contains polished lines that read like paraphrases."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "blog_post",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "C lets “sacaba las uñas” and the broken drawing carry the change in his voice, although its ending could land harder."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C uses the passing months and the fee for the friends to make procrastination concrete, while A retells the entire talk."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "no",
+        "C": "as_is"
+      },
+      "why": "C earns the delay in its opening by showing both six-month stretches and what finally made him commit."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "newsletter",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "B’s last line returns to the broken drawing, whereas C opens on it twice and ends before the payoff."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit"
+      },
+      "why": "A’s chapters are tighter and its WhatsApp takeaway tells the listener exactly what he asked them to do."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B fits on cards and credits Florian and Juan Carlos, while A includes a paragraph-sized excerpt with a broken quotation."
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "blog_post",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 3
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B’s “तस्वीरें और वादे” section preserves Kar’s uncertainty about the actual working conditions, where A ends with a tidy PR victory."
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "x_thread",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 3
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B calls the Waterloo story विवादित before repeating the numbers, while C gives the alleged market play more certainty."
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 5,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is",
+        "C": "no"
+      },
+      "why": "B’s दसवें माले वाला फ़ोन gives the post a spoken opening and a clean return to the old-versus-new comparison."
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "C opens on the herb and the injured king and keeps Kar visible as the storyteller, though the ending improperly calls it proof."
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B’s searchable timecodes and clear attributions help readers find the claims, while A’s Timestamps section has none."
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit"
+      },
+      "why": "B chooses compact spoken Hindi and gives the reader a way to check it, while A’s controls-the-world line depends on the omitted setup."
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C uses the red sweater, software price and five-day GPU run to show what searchable footage actually means."
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 5,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B preserves the friend’s account of what happened before and after getting home, while A leans on a neat catharsis ending."
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 5,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is",
+        "C": "no"
+      },
+      "why": "B’s red-sweater and communism examples make the difference between visual and semantic search apparent."
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "newsletter",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "B keeps the cigarette-pack joke and ends on the local messengers, giving the climb a scale the recap lacks."
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B describes much more of the episode and gives listeners real chapter points, while A’s Timestamps are just themes."
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A’s Urdu-English mix sounds spoken and the timestamps help, but the unattributed jargon quote needs a speaker."
+    }
+  ],
+  "errors": [
+    {
+      "video": "es-proposito-17m",
+      "format": "linkedin_post",
+      "version": "A",
+      "words": "tardó seis meses en dar el primer curso de oratoria, después de decidir que quería enseñarla",
+      "proof": "[27] «Seis meses, nada» después de decidir. [28] «Tardé otros seis meses en atreverme» después de hablar con Florian. [29] «anuncié una fecha». La cabecera elimina la primera espera y confunde anunciar el curso con impartirlo.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "pasé de odiar los lunes",
+      "proof": "[2] «Y este es el síndrome de los lunes». [3] «allí tener trabajo era algo de lo que alegrarse», y quien responde «De lunes» es Pepe. Lora explica el síndrome con la reacción de Pepe y dice que alguna vez él también ha usado esa frase, sin atribuirse odio habitual a los lunes.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "rompí el dibujo de mi madre",
+      "proof": "[8] «el proyecto final de Dibujo Técnico tenía muy mala pinta» y su madre dice «Déjame ayudarte, por favor». [10] «coger el dibujo y romperlo justo frente a su cara». Era el proyecto de Sebastián, en el que Iris había intentado ayudarle.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "1:52 El síndrome de los lunes",
+      "proof": "[2] A 0:46 lo presenta como «el síndrome de los lunes». [3] A 1:18 llega la escena de Pepe y su «De lunes». [4] A 1:52 empieza «hay cifras oficiales que lo avalan» y pasa a Gallup. El salto se come la escena que da nombre al capítulo.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "08:30 — De buscar reconocimiento a entender la enseñanza como conexión",
+      "proof": "[14] A 7:06 introduce «la relación profunda que tiene enseñar» con «la conexión». [15] A 7:42 Juan Carlos dice «Sebastián, esto no va de ti». [16] A 8:10 ya está en los comentarios de YouTube sobre la barba y el acento. El salto pierde la conversación que cambió su perspectiva.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "11:00 — Lo que enseñar puede aportar a quien aprende y a quien enseña",
+      "proof": "[20] A 10:04 «le das una oportunidad de crecer». [21] A 10:27 «se reafirma tu propio logro». [22] A 11:02 ya pregunta «¿te gusta lo que ves?» y propone el reto de enseñar.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "13:00 — Dos condiciones para empezar: elección y compromiso",
+      "proof": "[25] A 12:24 presenta «dos cosas: elección y compromiso» y explica la elección. [26] A 12:56 ya pasa a «en segundo lugar, compromiso». El salto se pierde la primera de las dos condiciones prometidas.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "15:00 — El consejo de poner fecha y anunciar el primer curso",
+      "proof": "[28] A 13:50 Florian dice «Pon fecha y anúnciala». [29] A 14:19 Lora anuncia la fecha. [30] A 14:50 ya está invitando al público a elegir a alguien y sacar el móvil.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "17:00 — El reto: escribir «Tengo algo que enseñarte»",
+      "proof": "[31] A 15:23 dice «búscala en WhatsApp y dile lo siguiente: “Tengo algo que enseñarte”». [34] A 16:52 empieza el cierre sobre «Qué bien. Mañana es lunes».",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "quote_cards",
+      "version": "A",
+      "words": "«No hace falta ser extrovertido, puedes comenzar uno a uno a pocos.»",
+      "proof": "[24] «no hace falta ser extrovertido, puedes comenzar uno a uno, uno a pocos». Se pierde la segunda opción y la cita queda gramaticalmente alterada.",
+      "severity": "serious"
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "quote_cards",
+      "version": "B",
+      "words": "«Tengo algo que enseñarte». — Sebastián Lora",
+      "proof": "[31] «búscala en WhatsApp y dile lo siguiente: “Tengo algo que enseñarte”». La tarjeta lo presenta como una frase autónoma de Lora, aunque es el texto que propone enviar a otra persona.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "blog_post",
+      "version": "B",
+      "words": "after another complaint about the fans and missing money",
+      "proof": "[135] “one of the guys, he came in and say, ‘Gosh, just can't get the ceiling fans to turn at the same speed, and petty cash is off.’” An imbalance is all Gannon reports. “Another” and “missing money” imply a repeated complaint and cash known to be missing.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "blog_post",
+      "version": "B",
+      "words": "in front of a crowd of fire chiefs",
+      "proof": "[140] “a group of, uh, 300 people, they were all fire chiefs or whatever”. The draft promotes an explicitly uncertain recollection to a firm detail.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "blog_post",
+      "version": "C",
+      "words": "The fair started well, then lost momentum as costs rose, attendance fell",
+      "proof": "[20] “the prices got so expensive that people just stopped coming”. The rise he identifies is in prices for attendees, which the sentence can read as Gannon's project costs.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "linkedin_post",
+      "version": "A",
+      "words": "The room chose the Bloomin' Onion.",
+      "proof": "[141] “or give you a Bloomin’ Onion?” The only reply Gannon reports is his partner's “Oh, you pulled out the Bloomin’ Onion card”, followed by “Yeah, I'll do it every time.” The room's vote is an invented payoff to the anecdote.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "linkedin_post",
+      "version": "A",
+      "words": "developing the product that would give the business something to launch with",
+      "proof": "[30] “which is where I made the first Bloomin’ Onion, was with him” at Copeland’s. [133] “I was the first general manager of the first restaurant.” [136] “let you focus on the menu, the flavor, and the food.” Moving him off management happened once the first Outback was operating, and the product predated the move.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "newsletter",
+      "version": "C",
+      "words": "For him, seeing those people outside was the moment the restaurant had caught fire.",
+      "proof": "[60] “Then we had the lines. And once we got the lines, wow, we caught on fire.” [61] “And when we opened restaurants, we had people waiting outside, outside for two hours.” The piece turns the later openings into the single turning point Gannon had just tied to the review and initial lines.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "Timestamps",
+      "proof": "The heading contains only topic names, although the transcript supplies usable anchors. [1] At 0:00, “I held this check ... and then I ripped it up.” [20] At 2:55, “I did a World’s Fair project with the Neville Brothers.”",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "gave general managers a meaningful stake in their restaurants",
+      "proof": "[105] “They had 10% of the cashflow. They didn’t own actually the restaurant”. “Stake in their restaurants” under a partnership heading can imply equity in the locations, without clarifying the cash-flow distinction.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "Tim Gannon on betting everything to build Outback Steakhouse",
+      "proof": "[23] “I knew how successful they had been. It wasn't taking a chance.” [24] “The risk of going into a venture with these guys was very low.” He risked his financial security in turning down the offer, but saw the obstacle as opening from scratch and regarded the partnership itself as a low-risk choice.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "quote_cards",
+      "version": "A",
+      "words": "“Be kind.” — Tim Gannon",
+      "proof": "[222] “I'd have to steal a line from Warren Buffett, and I'd have to say, ‘Be kind.’” Gannon endorses the line while directly crediting Buffett. The standalone attribution drops that credit.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "blog_post",
+      "version": "B",
+      "words": "For Houser, that kind of experience is what games can reach for: the emotional impact of great films and books",
+      "proof": "[545] Lex: “What else can video games possibly reach for ... that's what great films do, that's what great, great, great books do.” [546] Houser: “It's that. I mean, it's that and the world building in games.” The draft presents Lex’s comparison as Houser’s formulation, although Houser agrees and adds world building.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "blog_post",
+      "version": "C",
+      "words": "Houser remembered Cantamessa embracing the idea that John should die. Houser's first reaction was that it couldn't work",
+      "proof": "[505] Houser recalls that he first said “I think he's gotta die.” Cantamessa “leapt on the idea”, and “then I went, ‘No, it can't work.’” The draft drops the origin and frames Houser's second thought as his first reaction to the idea.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "blog_post",
+      "version": "C",
+      "words": "Could players wrap up the side stories, then continue as someone else?",
+      "proof": "[523] “the guy's gonna be dead, and we're gonna have to have you play as a different character.” [538] “If they wanted to 100% the game, as opposed to just finishing the story, you have to have an avatar to do that stuff with.” [540] “wrapping up the story as Jack”. The new avatar was how players could wrap up, not something that happened after wrapping up.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "blog_post",
+      "version": "C",
+      "words": "the ending still gave them the emotional moment the team had hoped for",
+      "proof": "[525] “but I think they also had that kind of experience you're describing”. The draft turns Houser’s interpretation of other players’ experience into a categorical report.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "x_thread",
+      "version": "B",
+      "words": "What makes Red Dead Redemption 2 great? ... The writing didn’t arrive fully formed ... He wrote nine or ten scenes in a couple of days.",
+      "proof": "[454] The initial question names “Red Dead Redemption 2”. [460] Fridman pivots to the origins of the world, [462] “Red Dead Redemption 1”. [486–488] The account of the pregnancy and nine or ten scenes belongs to the first game. Tweet 3 follows tweet 2's sequel heading with no indication of the change of game.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "x_thread",
+      "version": "B",
+      "words": "so the story could keep going",
+      "proof": "[522] “at the end of the game, you're freeing the character to go and wrap up all the side stories to play forever.” [535] “you have to be able to wander around the world and do stuff.” Continuing free play and completion after the main storyline were the design problem, which the final wording of the tweet blurs.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "x_thread",
+      "version": "C",
+      "words": "this happened in 1998",
+      "proof": "[1076] “this was probably late ’98”. The draft turns his approximate recollection into a confirmed year.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "x_thread",
+      "version": "C",
+      "words": "Two men approached; one had a machete, the other a broken gun.",
+      "proof": "[1071] A man he had spoken to the previous day “started trying to talk to me.” [1072] “two guys came up to talk to him”, and Houser “couldn't tell if they were trying to mug him because he owed them money or he'd brought me to them.” The shortened account removes who they actually approached and the uncertainty about whom they wanted.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "linkedin_post",
+      "version": "A",
+      "words": "Houser feared those scenes would feel too heavy for a game. Then they motion-captured them.",
+      "proof": "[304] The old-car scene was “a kind of comic moment.” [305] The fear of being “over the top” comes while describing the wartime scene. [306] “then they motion capture the animation of it.” The copy applies that fear and the motion-capture turning point to both scenes.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "newsletter",
+      "version": "B",
+      "words": "Agent had five iterations",
+      "proof": "[771] “it had about five different iterations.” The preview makes a rounded recollection exact, even though the body preserves “about”.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "newsletter",
+      "version": "B",
+      "words": "“In an open world game,” he said, “for large portions, it's a lot kind of looser, and you're just hanging out, and you're just doing what you want.”",
+      "proof": "[782] “And an open world game does have moments like that when the story comes together, but for large portions, it's a lot kind of looser”. The draft puts a rewritten opening in quotation marks and silently drops his concession that open-world games can have those urgent scenes.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "newsletter",
+      "version": "C",
+      "words": "you have to be able to drive around listening to the radio, or ride a horse and look at nature. Houser agreed. “Yeah, and cruise about.”",
+      "proof": "[784] Lex mentions the car and radio, [785] Houser replies “Yeah, and cruise about”, and only then [786] Lex adds riding a horse and looking at nature.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "1:13:18 Finding Red Dead's voice",
+      "proof": "[454] At 1:13:18 Lex asks what makes RDR2 great. [484] At 1:17:37 Houser says “I was really scared of writing any actual dialogue”; [487] at 1:18:40 describes finding the cowboy idiom. The label points roughly four minutes ahead of the scene it advertises.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "1:56:13 Why an open-world spy game stalled",
+      "proof": "[762] At 1:56:13 Lex asks broadly about unrealized projects. [767] At 1:56:31 Houser introduces the spy game; [781] at 1:57:38 “And I sort of think I know why.” It includes a prior exchange about pirates before reaching the promised example.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "2:38:42 The future of games and creativity",
+      "proof": "[1097] At 2:38:42 Lex asks “What do you admire about [your brother Sam] as a creative mind, as a human being?” [1099] At 2:39:20 Lex actually asks “Are you excited for the future of video games?”",
+      "severity": "serious"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "Timestamps",
+      "proof": "No entries in this section give times. The recording has clear anchors, including [14] at 3:24 “films that were highly influential on you” and [504] at 1:20:56 “When did you know how you were going to end Red Dead Redemption 1?”",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "quote_cards",
+      "version": "A",
+      "words": "“The last 5% is going to end up being about 95% of the work.”",
+      "proof": "[249] “based on my fairly limited understanding of how language models work”; [250] “they've done the sort of first 90% of the work to sound human, 95% possibly in some areas.” This is Houser’s speculative assessment of language models sounding human, stripped to what looks like a general maxim.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "quote_cards",
+      "version": "B",
+      "words": "“I think the technology is all—To me, it still feels like it’s only just beginning.”",
+      "proof": "[1103] “I think it's-- The technology is all-- To me, it still feels like it's only just beginning.” The card joins two abandoned starts as if they were one line Houser said.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "quote_cards",
+      "version": "B",
+      "words": "“It’s the only thing that makes it possibly worth doing.”",
+      "proof": "[1128] “what role does love play as part of that?” [1129] “It's the only thing that makes it possibly worth doing.” The card drops the antecedent, love, in a question about the meaning of existence.",
+      "severity": "minor"
+    }
+  ]
+}

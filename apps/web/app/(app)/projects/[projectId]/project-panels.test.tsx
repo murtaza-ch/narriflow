@@ -1,7 +1,8 @@
 import { describe, expect, mock, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
-import type { ClipSnapshot } from "@narriflow/validators";
+import { scopedKey, type WorkspaceScope } from "@narriflow/api-client";
+import type { ClipSnapshot, ContentAsset, WrittenContent } from "@narriflow/validators";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -11,12 +12,14 @@ const runtime = {
 	transport: { scoped: () => ({ baseUrl: "http://api.test", fetch: () => Promise.reject(new Error("offline")) }) },
 	createIntent: () => ({ keyFor: () => "intent-key", complete() {} }),
 };
+let scope: WorkspaceScope | null = null;
 mock.module("@/app/_components/api-provider", () => ({
 	useApiRuntime: () => runtime,
-	useWorkspaceScope: () => null,
+	useWorkspaceScope: () => scope,
 }));
 const { DubbingPanel } = await import("./dubbing-panel");
-const { ContentSuitePanel } = await import("./content-suite-panel");
+const { ContentSuitePanel, withWritten } = await import("./content-suite-panel");
+const { ContentAssetView } = await import("./content-asset-view");
 const { ReviewPanel } = await import("./review-panel");
 const { RenderStatusNotice } = await import("./render-status-notice");
 const { UpgradeProvider } = await import("../../_components/upgrade");
@@ -197,6 +200,70 @@ describe("Repurpose panel", () => {
 		});
 		expect(html).not.toContain("Generate assets");
 		expect(html).not.toContain("needs the Creator plan");
+	});
+});
+
+describe("Repurposed pieces", () => {
+	const piece = (written: WrittenContent): ContentAsset => ({ id: rendered.id, projectId, createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:00:00.000Z", ...written });
+	const blog = piece({ type: "blog_post", content: { title: "Opening night", body: "He came early.\n\n## The oven\n\nIt **died**." } });
+	const thread = piece({ type: "x_thread", content: { posts: ["He came early.", "x".repeat(281)] } });
+	const view = (asset: ContentAsset) => renderToStaticMarkup(<Providers><ContentAssetView asset={asset} /></Providers>);
+
+	/** The panel as a signed-in member sees it once these pieces have loaded. */
+	function loaded(assets: ContentAsset[], props: Partial<Parameters<typeof ContentSuitePanel>[0]> = {}) {
+		scope = { userId: "user_1", workspaceId: "33333333-3333-4333-8333-333333333333" } as WorkspaceScope;
+		try {
+			queryClient.setQueryData(scopedKey(scope, "projects", "content-suite", projectId), assets);
+			return contentSuite(props);
+		} finally {
+			scope = null;
+			queryClient.clear();
+		}
+	}
+
+	test("an article shows headings and bold, not Markdown marks", () => {
+		const html = view(blog);
+		expect(html).toMatch(/<h4[^>]*>The oven<\/h4>/);
+		expect(html).toMatch(/<strong[^>]*>died<\/strong>/);
+		expect(html).not.toContain("##");
+	});
+
+	test("each X post has its own length and copy button", () => {
+		const html = view(thread);
+		expect(html).toContain("14 / 280 characters");
+		expect(html).toContain("281 / 280 characters");
+		expect(html.match(/Copy/g)).toHaveLength(2);
+	});
+
+	test("show notes leave out the parts that are empty, and an unsigned quote shows only its time", () => {
+		const notes = view(piece({ type: "show_notes", content: { title: "Ep 1", summary: "A night.", chapters: [{ startSec: 75, title: "The fire" }], takeaways: [], mentioned: [] } }));
+		expect(notes).toContain("1:15");
+		expect(notes).toContain("Copy chapters");
+		expect(notes).not.toContain("Takeaways");
+		expect(view(piece({ type: "quote_cards", content: { quotes: [{ text: "Cook first.", speaker: null, startSec: 75 }] } }))).toMatch(/>1:15</);
+	});
+
+	test("a written set has a tab per format, and a format that is missing can be written", () => {
+		const html = loaded([thread]);
+		expect(html.match(/role="tab"/g)).toHaveLength(6);
+		expect(html).toContain("Regenerate");
+		expect(html).toContain("Rewrite");
+		expect(html).toContain("Write it");
+	});
+
+	test("without the plan or the role the pieces stay readable and nothing can be written", () => {
+		for (const props of [{ canEdit: false }, { planRequirement: "Content repurposing needs the Creator plan." }]) {
+			const html = loaded([thread], props);
+			expect(html).toContain("He came early.");
+			expect(html).not.toContain("Rewrite");
+			expect(html).not.toContain("Write it");
+		}
+	});
+
+	test("a piece written again replaces only its own format, in the shown order", () => {
+		const newBlog = { ...blog, content: { title: "New", body: "New." } } as ContentAsset;
+		expect(withWritten([thread, blog], [newBlog])).toEqual([newBlog, thread]);
+		expect(withWritten([], [thread])).toEqual([thread]);
 	});
 });
 

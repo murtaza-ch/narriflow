@@ -22,6 +22,7 @@ export * from "./clip";
 export * from "./clip-selection";
 export * from "./clip-export";
 export * from "./content-asset";
+export * from "./content-draft";
 export * from "./clip-timing";
 export * from "./content-pack";
 export * from "./dub-plan";

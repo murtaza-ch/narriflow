@@ -1,0 +1,1472 @@
+{
+  "taste": [
+    {
+      "video": "en-altman-68m",
+      "format": "blog_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is",
+        "C": "no"
+      },
+      "why": "B makes the objection about an unseen proof intelligible and gets to the decision, A adds technical specificity I’d trim and C reads like a string of keynote headings."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "C puts the startling number up front and explains why it was shaky, B keeps announcing a “signal” and A trades the story for a tour of topics."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 2,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "C keeps the admission that you can’t predict who will respond despite mangled quotation marks, A restates the mechanism and B piles on commandments."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "newsletter",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 2,
+        "C": 3
+      },
+      "post": {
+        "A": "as_is",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A gets the little surprise of the security guys at the next table right, C explains away the surprise and B feels like a leadership handout."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 1,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B lets me find the compute decision and the final science question, while A’s chapter list goes wildly off course and stops at 27 minutes."
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is"
+      },
+      "why": "B cuts cleanly to “listen to less advice” while A makes me wade through “I would say, I would say” to get there."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "blog_post",
+      "rank": [
+        "A",
+        "B",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "A pays off those maddening fans with the partners ribbing each other, while B keeps going into an awards story and C starts with two titles."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 3,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C makes the choice hurt with 18% interest and the kids’ ages, A loses the story in advice and B tears up the check twice in two sentences."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 2,
+        "C": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "as_is"
+      },
+      "why": "C gets a laugh out of the partner’s comeback, A speaks for the room and B sounds like a seminar handout."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "newsletter",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 5,
+        "C": 3
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "B takes us from cooking outside a radio booth to feeding a parking lot, C runs the dialogue together and A sends homework."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is"
+      },
+      "why": "B lets me skip straight to the saddle or the proprietor deal and A promises timestamps without giving any."
+    },
+    {
+      "video": "en-gannon-54m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit"
+      },
+      "why": "B has an actual opinion on changing pay and a good art history joke amid the filler, while A spends a whole card on “Be kind.”"
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "blog_post",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 2,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A carries the design problem through to Houser’s grandfather, though its spoiler warning comes after the spoiler, C repeats the problem and B buries it."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 2,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "C saves the job offer until we’re safely in the café, A gives the ending away and B jumps games mid-story."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B’s Monday deadline and “Thinking about it, but not working” feel painfully familiar despite the broken last quote, A rushes past the weekend and C dispenses maxims."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C opens with the game keeping Houser awake and lands on “cruise about,” B trails off with an unexplained Laszlo and A could be any games roundup."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 2
+      },
+      "post": {
+        "A": "as_is",
+        "B": "no"
+      },
+      "why": "A knows a fan might come for Gavin or the Strange Man and gives both a time, while B offers no way to navigate nearly three hours."
+    },
+    {
+      "video": "en-houser-165m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 2
+      },
+      "post": {
+        "A": "as_is",
+        "B": "no"
+      },
+      "why": "A’s line about living in your own head works on its own, while B leaves a reader asking what “it” is on multiple cards."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "blog_post",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "B lets the exhausted child and his exhausted mother mirror each other, C stops at the persona and A explains the lesson again after a lovely reintroduction."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "x_thread",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "as_is",
+        "C": "no"
+      },
+      "why": "B’s first-person Broadway blackout holds me through the final family line, A keeps me a step away and C’s “Tell me below” breaks the spell."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "no",
+        "C": "as_is"
+      },
+      "why": "C follows the anger all the way to the recognition, B cuts out just before it and A turns a vulnerable story into four prompts."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "newsletter",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "B brings the words in the subject back to the mother at the end, C leaves “it” hanging and A reads like a worksheet."
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit"
+      },
+      "why": "A gives me a short usable route through the talk and the Broadway memory, B makes even a family realization sound academic with “inherited value of propulsion.”"
+    },
+    {
+      "video": "en-keke-13m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit"
+      },
+      "why": "A keeps both halves of “exceptional” and “reliable” together, though I’d cut the tangled “very you” line from either set."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "blog_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B finds a second absurd interruption in the graduation teardown, A quotes its previous paragraph back at me and C flattens the surprises into a recap."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "x_thread",
+      "rank": [
+        "A",
+        "C",
+        "B"
+      ],
+      "human": {
+        "A": 5,
+        "B": 2,
+        "C": 3
+      },
+      "post": {
+        "A": "as_is",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "A gives a spoiler warning and makes even the catering staff part of the suspense, C tells us twice who knew and B tacks the twist onto a list."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "linkedin_post",
+      "rank": [
+        "A",
+        "B",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "A shows why talking mattered before counting the cost of filming it, B explains its own closing quote and C loses me at a logistics problem “wearing” an angle."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 3,
+        "C": 3
+      },
+      "post": {
+        "A": "no",
+        "B": "no",
+        "C": "light_edit"
+      },
+      "why": "C lets the contestant speak before the show intrudes, though I’d cut the bunker plug, B is impersonal and A’s “crossed that divide” risks confusing two borders."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is"
+      },
+      "why": "B gets me to the underground reveal and even tells me how Jeff prepared, while A uses a lot of words for an untimed index."
+    },
+    {
+      "video": "en-mrbeast-46m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A captures Jimmy catching himself blabbing about air hockey, whereas B would ask me to share “It takes a lot of people.”"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "blog_post",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 4
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "C explains what the grams feel like and whose battery estimate it is, B blurs that distinction and A takes two headlines to get started."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "as_is",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C closes the timing question with Samsung, A sticks battery specs on the end and B veers into a shopping poll."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "as_is"
+      },
+      "why": "B credits MrMobile for the accidental touch observation and wastes fewer words than C on windows, while A switches to a shopping list."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "C’s open versus closed battery drain is easy to picture, B strains for a joke with “faster than you can ignore it” and A reads like a product grid."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A gives me an uncluttered path through the actual comparisons and B’s precise-looking weight marker sends me back to the Samsung story."
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 1,
+        "B": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is"
+      },
+      "why": "B catches the jab about borrowing customers and A puts a writer’s summary in quotation marks."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "blog_post",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C se atreve a admitir que quería ligar y acaba llorando con sus alumnos, A tropieza con “llamadas de vendehúmos” y B alarga el cierre después del WhatsApp."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "En C se sienten los dos parones de seis meses, en B hay que reconstruirlos y A intenta meter la charla entera en el hilo."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "linkedin_post",
+      "rank": [
+        "C",
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C se ríe de su propio miedo con esos “otros seis meses”, A contradice el plazo de su arranque y B parece una ficha de orientación laboral."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "newsletter",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "La broma de Daniela y la cara de Iris hacen que C suene a confidencia, B remata con una moraleja innecesaria y A apenas deja oír a Sebastián."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "show_notes",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit"
+      },
+      "why": "A me lleva enseguida al dibujo y al curso de los doce amigos, B repite la presentación y a ambas les traduciría los rótulos."
+    },
+    {
+      "video": "es-proposito-17m",
+      "format": "quote_cards",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B acredita a Florian y deja respirar el chiste del lunes, mientras A arrastra medio discurso y deja unas comillas abiertas."
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "blog_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B में कामगारों का हाल सचमुच सुधरा या नहीं, इस पर कर की झिझक बची है, A में बार-बार “के मुताबिक” खटकता है और C हर किस्से के बाद एक ही नसीहत देता है।"
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "x_thread",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 3,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "C में पहले खबर मिलने से सौदे की बात समझ आती है, B में अफवाह दोहराई गई है और A का “recurring idea” अनुवाद जैसा लगता है।"
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4,
+        "C": 3
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "light_edit"
+      },
+      "why": "B में फोन फेंकने के मज़ाक से टिकाऊपन का सवाल निकलता है, C सवालों की सूची बन जाता है और A में “टिकाऊपन को अपनी यादों से तुलना की” पढ़कर अटक गया।"
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "newsletter",
+      "rank": [
+        "A",
+        "B",
+        "C"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3,
+        "C": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "A में राजा का नाम बूझने का मज़ा है, B में सवाल तो हैं पर किस्सा गायब है और C में “Pillar” वाली अधूरी बातचीत ज्यों की त्यों छप गई।"
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B में वॉटरलू और पीआर के किस्से अलग से ढूँढ सकता हूँ, A में “Timestamps” के नीचे एक भी समय नहीं है।"
+    },
+    {
+      "video": "hi-ashoka-37m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 3
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit"
+      },
+      "why": "A में ठेके वाला तंज सीधे सुनाई देता है, B में “मतलब क्योंकि कहते हैं ना” हटाए बिना कार्ड बनाना मुश्किल है।"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "rank": [
+        "C",
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 3,
+        "C": 5
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "as_is"
+      },
+      "why": "C میں سیف الملوک کا شاٹ ڈھونڈنے کی جھنجھٹ اور پانچ دن چلتا کمپیوٹر دونوں یاد رہتے ہیں، B آخر میں پھر وہیں آ جاتا ہے اور A کی سرخی “ہر چیز خود actor نہیں کرتی” سمجھ نہیں آتی۔"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B میں کمبل سے اگلے دن ایڈٹ پر دیر سے پہنچنے تک رات کا اثر دکھائی دیتا ہے، A میں تسلی دینے کا موقع بدل گیا اور C پہاڑ سے اچانک لیکچر پر آ گیا۔"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "linkedin_post",
+      "rank": [
+        "B",
+        "A",
+        "C"
+      ],
+      "human": {
+        "A": 3,
+        "B": 4,
+        "C": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "light_edit",
+        "C": "no"
+      },
+      "why": "B میں سرخ سویٹر اور کمیونزم کی مثالوں سے سرچ کا فرق فوراً سمجھ آتا ہے، A مشین کی تفصیل میں الجھتا ہے اور C کے تین سبق کسی کے بھی ہو سکتے ہیں۔"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "newsletter",
+      "rank": [
+        "B",
+        "C",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 5,
+        "C": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "as_is",
+        "C": "light_edit"
+      },
+      "why": "B کی سگریٹ کی ڈبی اور چپلوں والے قاصدوں میں مورو کا اپنا لہجہ ہے، C انعام کی تشریح کھینچتا ہے اور A میں ذاتی خط کی گرمی نہیں۔"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "rank": [
+        "B",
+        "A"
+      ],
+      "human": {
+        "A": 2,
+        "B": 4
+      },
+      "post": {
+        "A": "no",
+        "B": "light_edit"
+      },
+      "why": "B میں زمزمہ سے لے کر فلم بنانے کے خواب تک بات ڈھونڈنے کی سہولت ہے، A نے دو گھنٹے کی گفتگو میں کسی ایک حصے کا وقت بھی نہیں دیا۔"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "quote_cards",
+      "rank": [
+        "A",
+        "B"
+      ],
+      "human": {
+        "A": 4,
+        "B": 2
+      },
+      "post": {
+        "A": "light_edit",
+        "B": "no"
+      },
+      "why": "A میں تاریخ کے مختلف پہلو دکھانے والی بات اور ون رار کا لطیفہ دونوں جچتے ہیں، B میں “I am no opinion” اکیلا بہت عجیب لگتا ہے۔"
+    }
+  ],
+  "errors": [
+    {
+      "video": "en-altman-68m",
+      "format": "blog_post",
+      "version": "A",
+      "words": "chain-of-thought prompting",
+      "proof": "[107] “what became the chain of thought work and the reasoning models” does not specify prompting as the method.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "blog_post",
+      "version": "C",
+      "words": "a figure around 5%",
+      "proof": "[170] “there’s a bunch of reasons why it was bad data in the first place. We had better models, we had other interfaces.” Omits why this internal rate was a poor test of launch demand.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "x_thread",
+      "version": "A",
+      "words": "roughly 5% retention",
+      "proof": "[170] “there’s a bunch of reasons why it was bad data in the first place. We had better models, we had other interfaces.” Omits why this internal rate was a poor test of launch demand.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "linkedin_post",
+      "version": "A",
+      "words": "Raj asked whether that drive came from insecurity, fear of failing at demo day, or from confidence in the people around you.",
+      "proof": "[337] Raj asks about “confidence ... or ... insecurity”. [338] Altman introduces demo day, citing “Paul Graham used to say ... the pressure of demo day coming up”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "linkedin_post",
+      "version": "B",
+      "words": "around 5% retention",
+      "proof": "[170] “there’s a bunch of reasons why it was bad data in the first place. We had better models, we had other interfaces.” Omits why this internal rate was a poor test of launch demand.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "newsletter",
+      "version": "B",
+      "words": "around 5% retention",
+      "proof": "[170] “there’s a bunch of reasons why it was bad data in the first place. We had better models, we had other interfaces.” Omits why this internal rate was a poor test of launch demand.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "newsletter",
+      "version": "C",
+      "words": "Then Raj asked what he misses most about his old life.",
+      "proof": "[284] Raj asks “what was that one moment ... now I can’t be carefree anymore?” [287] Altman recalls a question from someone else, “the last time someone asked me that”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**03:00** — OpenAI’s mission and why Altman says he has no equity",
+      "proof": "[22] 2:39 “how ... extraordinary minds think” and [23] 3:10 “How does he notice patterns”. Equity comes up at [65] 8:29 and [69] 9:36 “not having equity”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**05:00** — Taking a long-term bet while being misunderstood",
+      "proof": "[35] 4:55 “a very nerdy kid ... wasn’t good at sports”. Trading short-term status for long-term comes at [85] 10:53.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**07:00** — Scale, neural networks, and the early case for AGI",
+      "proof": "[56]–[59] 6:54–7:08 “people in India ... very optimistic”. Scale is [92] 12:37 “surprising properties of scale”, neural networks [94] 13:24.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**10:00** — Why a small number of devoted users mattered for ChatGPT",
+      "proof": "[70]–[74] 9:49–10:12 equity and “why people assume that people start companies”. Devoted users at [171] 29:01 “a small number of people that really love something”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**13:00** — Ambition, founder culture, and lessons from Y Combinator",
+      "proof": "[93] 12:55 “big super linear returns” lists YC as a network. Teaching ambition is [329]–[330] 54:26–54:31 “teach somebody to be more ambitious”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**16:00** — AI’s risks: loss of control and concentration of power",
+      "proof": "[102] 15:53 “a million math problems”. The risks are [218] 35:36 “loss of control ... one person or company or country gets way too powerful”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**24:00** — AI’s potential to accelerate scientific discovery",
+      "proof": "[136]–[137] 23:50–24:07 “How do you find a non-consensus bet?” Discovery is [386] 1:03:47 “push AI to discover new science”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**27:00** — Family, responsibility, and trust in people’s ability to adapt",
+      "proof": "[158]–[159] 26:37–27:03 “if we had convinced everybody” is about persuading skeptics. Family and “trust in people ... to adapt and thrive” are [381]–[382] 1:02:45–1:03:11.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "**20:00** — The challenge of questioning yourself while acting with conviction",
+      "proof": "[124]–[125] 19:34–20:02 asks when to go against other people’s advice, “you should mostly listen to them”. The self-questioning passage is [364]–[365] 59:46–59:51 “Maybe I’m wrong about this ... question everything all the time ... act consistently and with conviction”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "roughly 5% retention",
+      "proof": "[170] “there’s a bunch of reasons why it was bad data in the first place. We had better models, we had other interfaces.” Omits why this internal rate was a poor test of launch demand.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-altman-68m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "Navier, Stokes",
+      "proof": "[270] “the Navier-Stokes result” is one named result, split into two entries.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "blog_post",
+      "version": "B",
+      "words": "I'd guess it'll be somewhere around 5,000 mAh",
+      "proof": "[12] “people are estimating ... 5,000” is others’ estimate. His own guess is “the battery might be either the weakest or second weakest part”.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "blog_post",
+      "version": "B",
+      "words": "Xiaomi has pulled ahead on weight and battery capacity",
+      "proof": "[11] “We don’t know the exact battery size of the iPhone Duo yet” and [12] “people are estimating”. The capacity comparison is provisional.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "blog_post",
+      "version": "C",
+      "words": "packs a bigger battery",
+      "proof": "[11] “We don’t know the exact battery size of the iPhone Duo yet” and [12] “people are estimating”. The headline presents the comparison as settled despite the caveat below.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "newsletter",
+      "version": "C",
+      "words": "A lighter foldable with a bigger battery",
+      "proof": "[11] “We don’t know the exact battery size of the iPhone Duo yet” and [12] “people are estimating”. The subject drops the uncertainty retained in the body.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "50-watt wireless charging",
+      "proof": "[11] “50-watt wireless charging with the right accessory”. The required accessory drops out.",
+      "severity": "minor"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "00:25 — Why the two phones were unveiled two days apart",
+      "proof": "[1] 0:14 covers “the exact same dimensions”. The timing question begins at [2] 0:41 “how does this happen?”",
+      "severity": "serious"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "03:15 — Weight comparison",
+      "proof": "[8] 2:57 “S25 Edge” then [9] 3:20 “borrowing Apple’s aesthetic”. Weight starts at [10] 3:46 “254 grams”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "09:25 — Xiaomi and Omnitype desk pad announcement",
+      "proof": "[24] 9:12 is about preventing “accidental touches”. The desk pad starts at [25] 9:38 “I am excited to finally announce ... the desk pad”.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "Xiaomi and Omnitype desk pad announcement",
+      "proof": "[25] “We collaborated with Omnitype” and [26] “on MKBHD.com”. The chapter heading substitutes Xiaomi for the creator as Omnitype’s partner.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "quote_cards",
+      "version": "A",
+      "words": "A product launching first doesn’t prove it was conceived first.",
+      "proof": "[3] “the development cycle ... is many, many, many months, usually years” and [8] “putting it out before the predictable Apple event timing”. This is a summary presented as speech.",
+      "severity": "serious"
+    },
+    {
+      "video": "en-xiaomi-11m",
+      "format": "quote_cards",
+      "version": "A",
+      "words": "They don’t need an exact CAD render of an unreleased iPhone. They need enough to understand the shape of the opportunity.",
+      "proof": "[7] “they don’t have a CAD render of the exact new iPhone that’s gonna come out, but they do have enough to make their own version of the thing.” The opportunity line is invented.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "version": "A",
+      "words": "پیدل چلنے میں عموماً چھ یا سات دن لگتے ہیں",
+      "proof": "[99]–[101] “سات دن آپ نے base camp تک جانا ہے ... پھر واپس آنا ہے سات دن” and [128] “fourteen, fourteen ish.” Six or seven days is one way, not the whole hike.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "version": "A",
+      "words": "اس لمحے میں خوشی کے ساتھ یہ خیال بھی تھا کہ اب سات دن واپس بھی جانا ہے",
+      "proof": "[117] Mooroo says “Actually when I saw K2 میں رو پڑا”. The host supplies the return-trip joke in [120] “یہ سوچ کے رونا آ رہا ہے کہ واپس بھی جانا ہے”. [121] “واپس جانا تھا” acknowledges the journey, not that reason for crying.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "version": "A",
+      "words": "ان کے نزدیک بھاری vocabulary یا jargon علم کا ثبوت نہیں",
+      "proof": "[627] The speaker addressing “مورو بھائی” praises his explanations. Mooroo says “اور simple کرو” [629]. The other speaker asks “کیا فائدہ آپ کے علم کا؟” [630], followed by the host’s vocabulary point [631]. Mooroo responds “I don’t know” [632] and praises compressed language [634]–[635].",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "version": "A",
+      "words": "بہت سی digital jobs AI سے متاثر ہو سکتی ہیں",
+      "proof": "[699] “I think all digital jobs will go” is a prediction about all digital jobs, softened here to many being affected or possibly lost.",
+      "severity": "minor"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "version": "A",
+      "words": "ایک مہینے کا وقفہ لازماً سالوں کی محنت ختم نہیں کرتا؛ ان کے مطابق کچھ ایسے مہینے بھی آئے جب کم کام کے باوجود مالی طور پر بہتر نتیجہ نکلا",
+      "proof": "[1204]–[1205] Mooroo describes alternating projects. A different participant replies “آپ نا ... ہم نے” [1206], “میں نے شاید ایک ویڈیو لگائی” [1207] and “money wise I’ve done better ... I probably made triple more money” [1209]. Mooroo returns at [1210] with the “one trick pony” point.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "blog_post",
+      "version": "B",
+      "words": "بہت سے digital jobs ختم ہو سکتے ہیں",
+      "proof": "[699] “I think all digital jobs will go” is a prediction about all digital jobs, softened here to many being affected or possibly lost.",
+      "severity": "minor"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "version": "A",
+      "words": "مورو کے دوست",
+      "proof": "[436]–[439] “گل breakdown ہو گیا ... یاد ہے تجھے؟” gets a direct reply, “you remember better”. [455]–[458] “مرو نے مجھے ... calm down کیا” is Gul himself filling in the story. Calling him only a friend throughout obscures that the other participant is telling his own story on the show.",
+      "severity": "minor"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "version": "A",
+      "words": "تیسری گلی میں دوست ٹوٹ گیا۔ مورو نے اسے درخت اور باغ دکھانے کی کوشش کی",
+      "proof": "[436] “یہ دیکھ garden یہ دیکھ درخت ... پھر ... گل breakdown ہو گیا third lane”. The attempted distraction comes before the breakdown.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "version": "A",
+      "words": "رات کے 2 بجے، مورو کے دوست گھٹنوں کے بل گرے",
+      "proof": "[428] “رات کے کوئی دو بجے ... نکل گئے زمزمہ” dates setting out approximately. The fall is later at the apartment [442]–[444] “ادھر ہی گل اپنی knees پہ گر گیا”.",
+      "severity": "minor"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "version": "B",
+      "words": "ان کا دوست",
+      "proof": "[436]–[439] “گل breakdown ہو گیا ... یاد ہے تجھے؟” gets a direct reply, “you remember better”. [455]–[458] “مرو نے مجھے ... calm down کیا” is Gul himself filling in the story. Calling him only a friend throughout obscures that the other participant is telling his own story on the show.",
+      "severity": "minor"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "version": "C",
+      "words": "انہیں یاد آ گیا کہ اب سات دن واپس بھی جانا ہے",
+      "proof": "[117] Mooroo says “Actually when I saw K2 میں رو پڑا”. The host supplies the return-trip joke in [120] “یہ سوچ کے رونا آ رہا ہے کہ واپس بھی جانا ہے”. [121] “واپس جانا تھا” acknowledges the journey, not that reason for crying.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "x_thread",
+      "version": "C",
+      "words": "مشکل الفاظ اور jargon علم نہیں",
+      "proof": "[627] The speaker addressing “مورو بھائی” praises his explanations. Mooroo says “اور simple کرو” [629]. The other speaker asks “کیا فائدہ آپ کے علم کا؟” [630], followed by the host’s vocabulary point [631]. Mooroo responds “I don’t know” [632] and praises compressed language [634]–[635].",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "linkedin_post",
+      "version": "A",
+      "words": "کبھی ڈرون شاٹ تیسرے دن کی recording میں نکلتا",
+      "proof": "[672] “third day پہ شاید shoot کیا تھا ... جا کے دیکھوں گا” is a hypothetical guess about where to look, not a reported find.",
+      "severity": "minor"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "linkedin_post",
+      "version": "C",
+      "words": "مورو نے بتایا کہ کچھ مہینوں میں کم کام کے باوجود مالی نتیجہ بہتر رہا",
+      "proof": "[1204]–[1205] Mooroo describes alternating projects. A different participant replies “آپ نا ... ہم نے” [1206], “میں نے شاید ایک ویڈیو لگائی” [1207] and “money wise I’ve done better ... I probably made triple more money” [1209]. Mooroo returns at [1210] with the “one trick pony” point.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "newsletter",
+      "version": "A",
+      "words": "مورو نے بتایا کہ کچھ مہینوں میں کم کام کے باوجود مالی نتیجہ بہتر رہا",
+      "proof": "[1204]–[1205] Mooroo describes alternating projects. A different participant replies “آپ نا ... ہم نے” [1206], “میں نے شاید ایک ویڈیو لگائی” [1207] and “money wise I’ve done better ... I probably made triple more money” [1209]. Mooroo returns at [1210] with the “one trick pony” point.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "newsletter",
+      "version": "C",
+      "words": "علی گل پیر نے پوچھا کہ گھوڑے پر جانا cheating نہیں؟",
+      "proof": "[133]–[136] The hours question is S1, but S4 says “But وہ تو cheating ہے نا”. This participant refers to Ali separately in [188] “یہ علی بھائی” and [881] “علی بھائی نے مجھے پانچ reels بھیجی ہیں”.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "newsletter",
+      "version": "C",
+      "words": "اوپر پیغام پہنچاتے ہیں",
+      "proof": "[140] “اوپر سے نیچے لے کے جانا ہے دو دن میں لے کے جائیں گے”. The message goes down from above, reversing the direction given here.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "version": "A",
+      "words": "پیدل حصہ عموماً چھ یا سات دن میں طے ہوتا ہے",
+      "proof": "[99]–[101] “سات دن آپ نے base camp تک جانا ہے ... پھر واپس آنا ہے سات دن” and [128] “fourteen, fourteen ish.” Six or seven days is one way, not the whole hike.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "علی گل پیر نے آخر میں ان سے پوچھا",
+      "proof": "[1220] “ایک آخری سوال پوچھنا چاہوں گا علی سر اور پھر مرو بھائی آپ کو we shall let you go ... what keeps you going”. The questioner addresses Ali before asking Mooroo.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "27:30 زمزمہ کی رات اور LSD",
+      "proof": "[367]–[369] 27:30 is the invitation to “احسان یار”, a comedian. [385] 29:24 “ایک اور بات” starts the separate story, with LSD at [391] 29:50.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "37:39 تجربے کے بعد کی کیفیت",
+      "proof": "[475] 37:39 is a different anecdote, “ایک دفعہ میں نے mountain پہ ... نتھیا گلی”. The aftermath begins at [481] 38:43 “پھر کہیں pass out ہوا ہوں” and the edit at [482]–[484].",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "1:01:01 تاریخ کو کئی زاویوں سے دیکھنا",
+      "proof": "[634]–[636] 1:01:01 is about word context, “एक word ... उसकी context”, and compact phrasing. History starts with [637] 1:01:58 “खिलाफत” and [644] “दोनों point of views”.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "1:23:26 اسکرین ٹائم اور الگورتھم",
+      "proof": "[799]–[800] 1:21:09 “screen time पे control रखा हुआ है” and [808] “daily average पाँच घंटे” are before [853] 1:23:26 “algorithm ... guilty pleasure”. The marker finds only the second topic.",
+      "severity": "minor"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "show_notes",
+      "version": "B",
+      "words": "2:00:45 content کی دوڑ سے پیچھے ہٹنا",
+      "proof": "[1175] 2:00:45 “کیسا لگا تھا جب channel گم ہوا تھا؟” opens a detour on losing an account and ransom. [1202] 2:02:36 “rat race سے باہر نکل کے” returns to stepping back.",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "quote_cards",
+      "version": "B",
+      "words": "اگر آپ dense الفاظ اور مشکل گفتگو کر کے jargon استعمال کر کے بول رہے ہو",
+      "proof": "[627] The speaker addressing “مورو بھائی” praises his explanations. Mooroo says “اور simple کرو” [629]. The other speaker asks “کیا فائدہ آپ کے علم کا؟” [630], followed by the host’s vocabulary point [631]. Mooroo responds “I don’t know” [632] and praises compressed language [634]–[635].",
+      "severity": "serious"
+    },
+    {
+      "video": "ur-k2-131m",
+      "format": "quote_cards",
+      "version": "B",
+      "words": "مجھے اپنی path خود choose کرنی ہے۔",
+      "proof": "[622] “میں نے کہا میں اپنی path خود choose کروں”. The card changes the wording and construction inside quotation marks.",
+      "severity": "serious"
+    }
+  ]
+}

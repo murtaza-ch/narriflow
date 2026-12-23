@@ -1,29 +1,19 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import type { ReactNode } from "react";
-import { Box, Flex, Grid, Skeleton, Stack, Text } from "@chakra-ui/react";
-import {
-  AlertTriangle,
-  AtSign,
-  Check,
-  Copy,
-  FileText,
-  MessageCircle,
-  Newspaper,
-  NotebookText,
-  Quote,
-  Repeat2,
-  Send,
-  Sparkles,
-  ThumbsUp,
-} from "lucide-react";
+import { useState } from "react";
+import type { FormEvent } from "react";
+import { Box, Flex, Grid, Skeleton, Stack, Tabs, Text } from "@chakra-ui/react";
+import { AlertTriangle, PenLine, Sparkles } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
+import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { Spinner } from "@narriflow/ui/components/spinner";
+import { Textarea } from "@narriflow/ui/components/textarea";
 import {
   ALL_TEXT_OUTPUT_TYPES,
+  CONTENT_REWRITE_NOTE_MAX,
   TEXT_OUTPUT_TYPE_LABELS,
   type ContentAsset,
+  type GenerateContentSuiteRequest,
   type TextOutputType,
 } from "@narriflow/validators";
 import { PanelHeader } from "./panel-header";
@@ -34,7 +24,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import { requireClipApi, useClipApi } from "@/lib/clip-media";
 import { browserFailureFromApiError } from "@/lib/publishing-client";
-import { clipActionErrorCopy } from "./clip-action-error-copy";
+import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
+import { ContentAssetView, CopyButton, assetClipboard } from "./content-asset-view";
+import { FORMAT_COLUMNS, FormatCard, OUTPUT_DETAILS } from "./content-format-card";
 
 const NO_ASSETS: ContentAsset[] = [];
 
@@ -42,354 +34,130 @@ function contentSuiteKey(scope: WorkspaceScope, projectId: string) {
   return scopedKey(scope, "projects", "content-suite", projectId);
 }
 
-/** What each output is, shown before and while it is written. Each line states what the writer is asked for. */
-const OUTPUT_DETAILS: Record<TextOutputType, { icon: ReactNode; description: string }> = {
-  blog_post: {
-    icon: <FileText size={16} />,
-    description: "An article with a title and sections.",
-  },
-  x_thread: {
-    icon: <AtSign size={16} />,
-    description: "A numbered thread, one idea per post.",
-  },
-  newsletter_excerpt: {
-    icon: <Newspaper size={16} />,
-    description: "A short post that ends with a question.",
-  },
-  show_notes: {
-    icon: <NotebookText size={16} />,
-    description: "A summary, timestamps and key takeaways.",
-  },
-  quote_cards: {
-    icon: <Quote size={16} />,
-    description: "Three to five quotable lines.",
-  },
-};
-
-/** The clip-tile gradients, reused for avatars and covers in the mockups. */
-const COVER = "linear-gradient(140deg,#c1d2f2,#5c6c96)";
-const QUOTE_FRONT = "linear-gradient(135deg,#8cace0,#31486f)";
-const QUOTE_BACK = "linear-gradient(140deg,#c9bcf0,#74619e)";
-
-function TypeTile({ type }: { type: string }) {
-  return (
-    <Flex
-      boxSize="9"
-      flexShrink={0}
-      align="center"
-      justify="center"
-      borderRadius="full"
-      bg="bg.soft"
-      color="fg.muted"
-      aria-hidden="true"
-    >
-      {OUTPUT_DETAILS[type as TextOutputType]?.icon ?? <FileText size={16} />}
-    </Flex>
-  );
+/** The pieces to show: a newly written one takes the place of the old one in its format. */
+export function withWritten(current: readonly ContentAsset[], written: readonly ContentAsset[]): ContentAsset[] {
+  return ALL_TEXT_OUTPUT_TYPES.flatMap((type) => {
+    const piece = written.find((asset) => asset.type === type) ?? current.find((asset) => asset.type === type);
+    return piece ? [piece] : [];
+  });
 }
 
-/** A line of text inside a mockup: a darker headline or a lighter body line. */
-function Line(props: { w: string; headline?: boolean }) {
-  return (
-    <Box
-      h={props.headline ? "7px" : "5px"}
-      w={props.w}
-      borderRadius="full"
-      bg={props.headline ? "fg" : "bg.muted"}
-      opacity={props.headline ? 0.8 : 1}
-      flexShrink={0}
-    />
-  );
-}
+/** Asks for one format again, with what to change about it. The typed note survives a failed try. */
+function RewriteForm({
+  type,
+  writing,
+  onSubmit,
+  onCancel,
+}: {
+  type: TextOutputType;
+  writing: boolean;
+  onSubmit: (note: string) => void;
+  onCancel: () => void;
+}) {
+  const [note, setNote] = useState("");
 
-/** The white page every text format is drawn on. */
-function Page({ children }: { children: ReactNode }) {
-  return (
-    <Box h="full" bg="bg.panel" borderRadius="l2" p="3.5" overflow="hidden">
-      {children}
-    </Box>
-  );
-}
-
-const THREAD_POSTS = [
-  { n: 1, widths: ["100%", "72%"] },
-  { n: 2, widths: ["96%", "58%"] },
-  { n: 3, widths: ["100%", "66%"] },
-] as const;
-
-const SHOW_NOTE_MOMENTS = [
-  { time: "00:14", w: "78%" },
-  { time: "02:31", w: "64%" },
-  { time: "05:08", w: "86%" },
-] as const;
-
-/** A small mockup of what each output looks like when it is written. */
-function FormatSketch({ type }: { type: TextOutputType }) {
-  switch (type) {
-    case "blog_post":
-      return (
-        <Page>
-          <Stack gap="2">
-            <Box h="46px" borderRadius="l1" background={COVER} />
-            <Line w="86%" headline />
-            <Stack gap="1.5" pt="0.5">
-              <Line w="100%" />
-              <Line w="94%" />
-              <Line w="68%" />
-            </Stack>
-          </Stack>
-        </Page>
-      );
-    case "x_thread":
-      return (
-        <Page>
-          <Stack gap="0">
-            {THREAD_POSTS.map((post, index) => (
-              <Flex key={post.n} gap="2.5">
-                <Flex direction="column" align="center" flexShrink={0}>
-                  <Box boxSize="5" borderRadius="full" background={COVER} />
-                  {index < THREAD_POSTS.length - 1 ? <Box flex="1" w="1.5px" my="1" bg="accent.muted" /> : null}
-                </Flex>
-                <Stack gap="1.5" flex="1" minW="0" pt="0.5" pb={index < THREAD_POSTS.length - 1 ? "2.5" : "0"}>
-                  <Flex align="center" gap="1.5">
-                    <Text
-                      fontSize="10px"
-                      fontWeight="600"
-                      lineHeight="1"
-                      color="accent.fg"
-                      fontVariantNumeric="tabular-nums"
-                    >
-                      {post.n}/
-                    </Text>
-                    <Line w="40%" headline />
-                  </Flex>
-                  {post.widths.map((width) => (
-                    <Line key={width} w={width} />
-                  ))}
-                </Stack>
-              </Flex>
-            ))}
-          </Stack>
-        </Page>
-      );
-    case "newsletter_excerpt":
-      return (
-        <Page>
-          <Stack gap="2.5">
-            <Flex gap="2" align="center">
-              <Box boxSize="6" borderRadius="full" background={COVER} flexShrink={0} />
-              <Stack gap="1.5" flex="1">
-                <Line w="48%" headline />
-                <Line w="30%" />
-              </Stack>
-            </Flex>
-            <Stack gap="1.5">
-              <Line w="100%" />
-              <Line w="96%" />
-              <Line w="82%" />
-              <Line w="54%" />
-            </Stack>
-            <Flex gap="3.5" align="center" color="fg.subtle" pt="0.5">
-              <Box color="accent.fg">
-                <ThumbsUp size={12} />
-              </Box>
-              <MessageCircle size={12} />
-              <Repeat2 size={13} />
-              <Send size={12} />
-            </Flex>
-          </Stack>
-        </Page>
-      );
-    case "show_notes":
-      return (
-        <Page>
-          <Stack gap="2.5">
-            <Line w="52%" headline />
-            <Stack gap="1.5">
-              <Line w="100%" />
-              <Line w="82%" />
-            </Stack>
-            <Stack gap="2">
-              {SHOW_NOTE_MOMENTS.map((moment) => (
-                <Flex key={moment.time} align="center" gap="2">
-                  <Text
-                    textStyle="data"
-                    fontSize="9.5px"
-                    lineHeight="1"
-                    px="1.5"
-                    py="1"
-                    borderRadius="sm"
-                    bg="accent.subtle"
-                    color="accent.fg"
-                  >
-                    {moment.time}
-                  </Text>
-                  <Line w={moment.w} />
-                </Flex>
-              ))}
-            </Stack>
-          </Stack>
-        </Page>
-      );
-    case "quote_cards":
-      return (
-        <Box position="relative" h="full">
-          <Box
-            position="absolute"
-            top="3"
-            bottom="0"
-            insetStart="9"
-            insetEnd="0"
-            borderRadius="l2"
-            background={QUOTE_BACK}
-          />
-          <Flex
-            position="absolute"
-            top="0"
-            bottom="3"
-            insetStart="0"
-            insetEnd="9"
-            direction="column"
-            justify="space-between"
-            px="3.5"
-            py="3"
-            borderRadius="l2"
-            background={QUOTE_FRONT}
-            color="white"
-          >
-            <Text aria-hidden="true" fontSize="44px" fontWeight="700" lineHeight="0.8" opacity={0.85}>
-              &ldquo;
-            </Text>
-            <Stack gap="1.5">
-              <Box h="8px" w="92%" borderRadius="full" bg="white" opacity={0.92} />
-              <Box h="8px" w="64%" borderRadius="full" bg="white" opacity={0.92} />
-              <Box h="4px" w="32%" mt="1" borderRadius="full" bg="white" opacity={0.5} />
-            </Stack>
-          </Flex>
-        </Box>
-      );
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    onSubmit(note.trim());
   }
-}
 
-/** One card per output format — before generation, and while it is written. */
-function FormatCard({ type, writing }: { type: TextOutputType; writing: boolean }) {
   return (
-    <Stack gap="3" bg="bg.subtle" borderRadius="l3" p="3" transition="background 120ms ease" _hover={{ bg: "bg.muted" }}>
-      <Box position="relative" h="156px">
-        <Box h="full" animation={writing ? "pulse" : undefined}>
-          <FormatSketch type={type} />
-        </Box>
-        {writing ? (
-          <Flex
-            position="absolute"
-            top="2"
-            insetEnd="2"
-            align="center"
-            gap="1.5"
-            px="2"
-            py="1"
-            borderRadius="full"
-            bg="accent.subtle"
-            color="accent.fg"
-            fontSize="11px"
-          >
-            <Spinner size="xs" />
-            Writing…
-          </Flex>
-        ) : null}
-      </Box>
-      <Stack gap="1" px="2" pb="1.5">
-        <Flex align="center" gap="2">
-          <Box color="fg.muted" aria-hidden="true">
-            {OUTPUT_DETAILS[type].icon}
-          </Box>
-          <Text fontSize="14px" fontWeight="550" color="fg">
-            {TEXT_OUTPUT_TYPE_LABELS[type]}
-          </Text>
-        </Flex>
-        <Text fontSize="13px" color="fg.muted" lineHeight="1.5">
-          {OUTPUT_DETAILS[type].description}
+    <Stack asChild gap="3" bg="bg.panel" borderRadius="l2" p="4">
+      <form onSubmit={submit}>
+        <Text asChild fontSize="13px" fontWeight="550" color="fg">
+          <label htmlFor={`rewrite-note-${type}`}>What should change? (optional)</label>
         </Text>
-      </Stack>
+        <Textarea
+          id={`rewrite-note-${type}`}
+          value={note}
+          onChange={(event) => setNote(event.currentTarget.value)}
+          maxLength={CONTENT_REWRITE_NOTE_MAX}
+          placeholder="Shorter, or tell a different story from the video"
+          rows={2}
+          autoresize
+          dir="auto"
+          disabled={writing}
+          autoFocus
+        />
+        <Flex align="center" justify="space-between" gap="3" wrap="wrap">
+          <Text fontSize="12px" color="fg.muted">
+            Replaces this piece only. Counts as one of your monthly generations.
+          </Text>
+          <Flex gap="2" ms="auto">
+            <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={writing}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={writing}>
+              {writing ? <Spinner size="xs" /> : <PenLine size={14} />}
+              {writing ? "Writing…" : "Rewrite"}
+            </Button>
+          </Flex>
+        </Flex>
+      </form>
     </Stack>
   );
 }
 
-const FORMAT_COLUMNS = {
-  base: "1fr",
-  sm: "repeat(2, minmax(0, 1fr))",
-  lg: "repeat(3, minmax(0, 1fr))",
-  xl: "repeat(5, minmax(0, 1fr))",
-} as const;
+/** One format: its piece and what can be done with it, or the offer to write it. */
+function FormatPane({
+  type,
+  asset,
+  writing,
+  busy,
+  canWrite,
+  rewriteOpen,
+  onRewriteOpen,
+  onWrite,
+}: {
+  type: TextOutputType;
+  asset: ContentAsset | undefined;
+  /** This format is being written now. */
+  writing: boolean;
+  /** Any format is being written now. */
+  busy: boolean;
+  canWrite: boolean;
+  rewriteOpen: boolean;
+  onRewriteOpen: (open: boolean) => void;
+  onWrite: (note?: string) => void;
+}) {
+  if (!asset) {
+    return (
+      <Stack align="flex-start" gap="3" bg="bg.subtle" borderRadius="l3" p={{ base: "5", md: "7" }}>
+        <Text fontSize="14px" color="fg.muted">
+          {OUTPUT_DETAILS[type].description} Not written yet.
+        </Text>
+        {canWrite ? (
+          <Button size="sm" onClick={() => onWrite()} disabled={busy}>
+            {writing ? <Spinner size="xs" /> : <PenLine size={14} />}
+            {writing ? "Writing…" : "Write it"}
+          </Button>
+        ) : null}
+      </Stack>
+    );
+  }
 
-function labelFor(type: string): string {
   return (
-    TEXT_OUTPUT_TYPE_LABELS[type as TextOutputType] ??
-    type.replace(/_/g, " ")
-  );
-}
-
-function AssetRow({ asset }: { asset: ContentAsset }) {
-  const [copied, setCopied] = useState(false);
-
-  const copy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(asset.body);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard blocked — ignore */
-    }
-  }, [asset.body]);
-
-  const wordCount = asset.body.split(/\s+/).filter(Boolean).length;
-
-  return (
-    <Stack gap="4" p="5" bg="bg.subtle" borderRadius="l3">
-      <Flex align="center" justify="space-between" gap="3">
-        <Flex align="center" gap="3" minW="0">
-          <TypeTile type={asset.type} />
-          <Box minW="0">
-            <Text textStyle="eyebrow" color="fg.muted">
-              {labelFor(asset.type)}
-            </Text>
-            <Text fontSize="14px" fontWeight="550" color="fg" truncate>
-              {asset.title}
-            </Text>
-          </Box>
+    <Stack gap="5" bg="bg.subtle" borderRadius="l3" p={{ base: "4", md: "7" }}>
+      <Flex align="center" justify="space-between" gap="3" wrap="wrap">
+        <Text fontSize="13px" color="fg.muted" fontVariantNumeric="tabular-nums">
+          {"body" in asset.content ? `${asset.content.body.split(/\s+/).filter(Boolean).length.toLocaleString()} words` : null}
+        </Text>
+        <Flex gap="2" ms="auto">
+          {canWrite && !rewriteOpen ? (
+            <Button size="sm" variant="ghost" onClick={() => onRewriteOpen(true)} disabled={busy}>
+              <PenLine size={14} />
+              Rewrite
+            </Button>
+          ) : null}
+          <CopyButton copy={assetClipboard(asset)} label="Copy all" />
         </Flex>
-        <Button
-          size="sm"
-          variant="subtle"
-          onClick={copy}
-          flexShrink={0}
-          aria-live="polite"
-          bg={copied ? "accent.subtle" : undefined}
-          color={copied ? "accent.fg" : undefined}
-        >
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-          {copied ? "Copied" : "Copy"}
-        </Button>
       </Flex>
-      <Box
-        flex="1"
-        maxH="300px"
-        overflowY="auto"
-        borderRadius="l2"
-        bg="bg.panel"
-        px="4"
-        py="3.5"
-        fontSize="13px"
-        color="fg.muted"
-        lineHeight="1.65"
-        whiteSpace="pre-wrap"
-        css={{ fontVariantLigatures: "none" }}
-      >
-        {asset.body}
+      {canWrite && rewriteOpen ? (
+        <RewriteForm type={type} writing={busy} onSubmit={onWrite} onCancel={() => onRewriteOpen(false)} />
+      ) : null}
+      <Box maxW="68ch" w="full" mx="auto" opacity={writing ? 0.55 : 1} transition="opacity 160ms ease" aria-busy={writing}>
+        <ContentAssetView asset={asset} />
       </Box>
-      <Text fontSize="12px" fontVariantNumeric="tabular-nums" color="fg.subtle">
-        {wordCount.toLocaleString()} words
-      </Text>
     </Stack>
   );
 }
@@ -412,9 +180,11 @@ export function ContentSuitePanel({
 }) {
   const { openUpgrade } = useUpgrade();
   const api = useClipApi();
+  const { confirm, dialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<TextOutputType>("blog_post");
+  const [rewriting, setRewriting] = useState<TextOutputType | null>(null);
 
-  // Written assets of this Project; the generate command replaces them wholesale.
   const key = api ? contentSuiteKey(api.scope, projectId) : null;
   const list = useQuery({
     queryKey: key ?? ["nf", "content-suite", "no-workspace"],
@@ -434,53 +204,73 @@ export function ContentSuitePanel({
   const loadError = list.isError ? "Could not load repurposed content." : null;
 
   const generate = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (request: GenerateContentSuiteRequest) => {
       const { projects, queryClient, scope } = requireClipApi(api);
-      const response = await projects.projects[":id"]["content-suite"].$post({ param: { id: projectId }, json: {} });
-      const written = (await response.json()).assets as ContentAsset[];
-      queryClient.setQueryData(contentSuiteKey(scope, projectId), written);
+      const response = await projects.projects[":id"]["content-suite"].$post({ param: { id: projectId }, json: request });
+      const generated = await response.json();
+      queryClient.setQueryData<ContentAsset[]>(contentSuiteKey(scope, projectId), (current) =>
+        withWritten(current ?? NO_ASSETS, generated.assets as ContentAsset[]),
+      );
+      return generated.failed as TextOutputType[];
     },
     onMutate: () => setError(null),
+    onSuccess: (failed) => {
+      setRewriting(null);
+      if (failed.length > 0) {
+        setError(`Could not write: ${failed.map((type) => TEXT_OUTPUT_TYPE_LABELS[type]).join(", ")}. The other pieces are ready.`);
+      }
+    },
     onError: (failure) => {
       if (isApiError(failure) && failure.status === 402) {
         const prompt = upgradePromptFromFailure(browserFailureFromApiError(failure));
         if (prompt) openUpgrade(prompt);
       }
       setError(clipActionErrorCopy(failure, "Could not generate repurposed content."));
+      // The pieces may have been written even though the answer was lost.
+      if (failureNeedsStateRefetch(failure)) void list.refetch();
     },
   });
   const generating = generate.isPending;
+  const writing: readonly TextOutputType[] = generating ? generate.variables.types : [];
+  const writingAll = writing.length > 1;
   const shownError = error ?? loadError;
+  const written = assets.length > 0;
 
   if (!transcriptReady) return null;
 
-  const showFormats = !loading && assets.length === 0;
+  async function generateAll() {
+    if (written) {
+      const agreed = await confirm({
+        title: "Write every format again?",
+        description: "This replaces all the pieces below. To change only one, open it and choose Rewrite.",
+        confirmLabel: "Regenerate",
+      });
+      if (!agreed) return;
+    }
+    generate.mutate({ types: [...ALL_TEXT_OUTPUT_TYPES] });
+  }
 
   return (
     <Stack gap="6">
       <PanelHeader
         icon={<Sparkles size={20} />}
         title="Repurpose"
-        description="Five written formats from the transcript, generated together."
+        description="Six written formats from the transcript. Read each one through before you post it."
         actions={
           !canEdit ? null : planRequirement !== null && upgrade?.tier ? (
-            <LockedButton size="sm" variant={assets.length > 0 ? "subtle" : "solid"} prompt={upgrade}>
+            <LockedButton size="sm" variant={written ? "subtle" : "solid"} prompt={upgrade}>
               <Sparkles size={14} />
-              {assets.length > 0 ? "Regenerate" : "Generate assets"}
+              {written ? "Regenerate" : "Generate assets"}
             </LockedButton>
           ) : (
             <Button
               size="sm"
-              variant={assets.length > 0 ? "subtle" : "solid"}
-              onClick={() => generate.mutate()}
+              variant={written ? "subtle" : "solid"}
+              onClick={() => void generateAll()}
               disabled={generating || loading || planRequirement !== null}
             >
-              {generating ? <Spinner size="xs" /> : <Sparkles size={14} />}
-              {generating
-                ? "Generating…"
-                : assets.length > 0
-                  ? "Regenerate"
-                  : "Generate assets"}
+              {writingAll ? <Spinner size="xs" /> : <Sparkles size={14} />}
+              {writingAll ? "Generating…" : written ? "Regenerate" : "Generate assets"}
             </Button>
           )
         }
@@ -512,27 +302,68 @@ export function ContentSuitePanel({
         </Grid>
       ) : null}
 
-      {showFormats ? (
+      {!loading && !written ? (
         <Grid templateColumns={FORMAT_COLUMNS} gap="4">
           {ALL_TEXT_OUTPUT_TYPES.map((type) => (
-            <FormatCard key={type} type={type} writing={generating} />
+            <FormatCard key={type} type={type} writing={writing.includes(type)} />
           ))}
         </Grid>
       ) : null}
 
-      {assets.length > 0 ? (
-        <Grid
-          templateColumns={{ base: "1fr", xl: "repeat(2, minmax(0, 1fr))" }}
-          gap="4"
-          alignItems="stretch"
-          opacity={generating ? 0.55 : 1}
-          transition="opacity 160ms ease"
+      {written ? (
+        <Tabs.Root
+          value={open}
+          onValueChange={(details) => setOpen(details.value as TextOutputType)}
+          variant="plain"
+          minW="0"
         >
-          {assets.map((asset) => (
-            <AssetRow key={asset.id} asset={asset} />
+          <Tabs.List
+            aria-label="Formats"
+            gap="1"
+            maxW="full"
+            overflowX="auto"
+            overflowY="hidden"
+            css={{ scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
+          >
+            {ALL_TEXT_OUTPUT_TYPES.map((type) => (
+              <Tabs.Trigger
+                key={type}
+                value={type}
+                h="8"
+                px="3"
+                py="0"
+                gap="1.5"
+                borderRadius="full"
+                fontSize="13px"
+                flexShrink={0}
+                whiteSpace="nowrap"
+                transition="background-color 120ms ease, color 120ms ease"
+                _hover={{ bg: "bg.soft", color: "fg" }}
+                _selected={{ bg: "accent.subtle", color: "accent.fg", boxShadow: "none" }}
+                _focusVisible={{ borderRadius: "full" }}
+              >
+                {writing.includes(type) ? <Spinner size="xs" /> : null}
+                {TEXT_OUTPUT_TYPE_LABELS[type]}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+          {ALL_TEXT_OUTPUT_TYPES.map((type) => (
+            <Tabs.Content key={type} value={type} pt="4" pb="0">
+              <FormatPane
+                type={type}
+                asset={assets.find((asset) => asset.type === type)}
+                writing={writing.includes(type)}
+                busy={generating}
+                canWrite={canEdit && planRequirement === null}
+                rewriteOpen={rewriting === type}
+                onRewriteOpen={(next) => setRewriting(next ? type : null)}
+                onWrite={(note) => generate.mutate({ types: [type], ...(note ? { note } : {}) })}
+              />
+            </Tabs.Content>
           ))}
-        </Grid>
+        </Tabs.Root>
       ) : null}
+      {dialog}
     </Stack>
   );
 }

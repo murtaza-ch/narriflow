@@ -49,3 +49,21 @@ export const SPEECH_CLEANUP_MODEL = { model: "gpt-6.1-terra", reasoningEffort: "
 export const OPENAI_DUB_VOICE_MODEL = "gpt-live-1.2";
 export const OPENAI_DUB_LISTENER_MODEL = "gpt-transcribe";
 export const OPENAI_DUB_TRANSLATION_REASONING = { effort: "medium" } as const;
+
+export type ContentSuiteModel = { model: string; reasoning: { effort: "none" | "low" | "medium" } };
+
+/**
+ * The content suite: an editor reads the whole transcript, one writer per
+ * format works from the passages it was handed, and quotes are picked from the
+ * whole transcript. Chosen 2026-12-24 by blind readers on 9 recordings; results
+ * and cost per set are in `docs/ai-model-options.md`. No environment override.
+ */
+export const CONTENT_SUITE_MODELS = {
+  editor: { model: "gpt-6-luna", reasoning: { effort: "low" } },
+  blog_post: { model: "gpt-6.1-terra", reasoning: { effort: "low" } },
+  x_thread: { model: "gpt-6.1-terra", reasoning: { effort: "low" } },
+  linkedin_post: { model: "gpt-6.1-terra", reasoning: { effort: "low" } },
+  newsletter: { model: "gpt-6.1-terra", reasoning: { effort: "low" } },
+  show_notes: { model: "gpt-6-luna", reasoning: { effort: "low" } },
+  quote_cards: { model: "gpt-6-luna", reasoning: { effort: "medium" } },
+} as const satisfies Record<string, ContentSuiteModel>;

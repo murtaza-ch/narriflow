@@ -286,12 +286,9 @@ export function createProjectsRoutes(deps: ProjectsRouteDeps) {
       "/projects/:id/content-suite",
       validate("json", generateContentSuiteRequestSchema),
       async (c) => {
-        const assets = await contentSuiteService.generate(
-          getActor(c),
-          c.req.param("id"),
-          c.req.valid("json").types,
-        );
-        return c.json({ assets }, 200);
+        const { types, note } = c.req.valid("json");
+        const generated = await contentSuiteService.generate(getActor(c), c.req.param("id"), types, note || null);
+        return c.json(generated, 200);
       },
     )
 
