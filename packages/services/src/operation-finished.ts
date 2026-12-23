@@ -154,7 +154,7 @@ export async function queueExportFinished(tx: Tx, exportId: string): Promise<voi
     where: { id: exportId },
     select: { projectId: true, workspaceId: true, status: true, progress: true, errorCode: true, retryCount: true, dubId: true,
       clip: { select: { workflowRunId: true } },
-      variants: { orderBy: { createdAt: "asc" }, select: { id: true, status: true, storageKey: true, errorCode: true,
+      variants: { orderBy: { aspectRatio: "asc" }, select: { id: true, status: true, storageKey: true, errorCode: true,
         render: { select: { failureDisposition: true, workflowRun: { select: { status: true } } } } } } },
   });
   if (!row?.workspaceId || !["ready", "partial_ready", "failed"].includes(row.status)) return;

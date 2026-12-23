@@ -68,6 +68,18 @@ describe("project render states", () => {
     expect(query?.orderBy).toEqual({ createdAt: "desc" });
   })));
 
+  test("an export's formats are always read in the same order", bindServiceTestEnvironment(globals.bind(async () => {
+    // Its variants are created at one moment, so a creation order changes between two reads.
+    const order = { orderBy: { aspectRatio: "asc" } };
+    rows = [exportRow("ready", "ready")];
+    await clipExportService.listProjectRenderStates(scope, PROJECT);
+    expect(findMany.mock.calls.at(-1)?.[0]?.include?.variants).toMatchObject(order);
+    findFirst.mockClear();
+    await clipExportService.getOwned(scope, PROJECT, CLIP, "ready").catch(() => undefined);
+    await clipExportService.getSubtitles(scope, PROJECT, CLIP, "ready").catch(() => undefined);
+    expect(findFirst.mock.calls.map(([query]) => query.include?.variants)).toEqual([expect.objectContaining(order), expect.objectContaining(order)]);
+  })));
+
   test("drops exports cut from an older revision", bindServiceTestEnvironment(globals.bind(async () => {
     rows = [exportRow("older", "failed", { editorRevision: 1 }), exportRow("current", "rendering")];
     expect((await clipExportService.listProjectRenderStates(scope, PROJECT)).map((item) => item.id)).toEqual(["current"]);

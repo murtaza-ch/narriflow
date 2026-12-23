@@ -596,10 +596,14 @@ async function toExportSnapshot(
   };
 }
 
+/** One fixed order, the one the export menu lists. An export's variants are all
+ * created at the same moment, so their creation time leaves the order open. */
+const exportVariantOrder = { aspectRatio: "asc" as const };
+
 const exportInclude = {
   clip: { select: { title: true, hookText: true, editorRevision: true } },
   project: { select: { title: true } },
-  variants: { orderBy: { createdAt: "asc" as const } },
+  variants: { orderBy: exportVariantOrder },
 };
 
 async function assertSceneExportAvailability(
@@ -690,7 +694,7 @@ async function loadDeliverableExport(scope: ActorScope, where: { id: string; pro
     include: {
       clip: { select: { title: true, hookText: true } },
       project: { select: { sourceDurationSeconds: true, sourceProbe: true, languageCode: true, transcript: { select: { languageCode: true } } } },
-      variants: { orderBy: { createdAt: "asc" }, include: { render: { select: { clipSnapshot: true } } } },
+      variants: { orderBy: exportVariantOrder, include: { render: { select: { clipSnapshot: true } } } },
     },
   });
   if (!row) throw new ClipExportError("export_not_found", "Export not found");

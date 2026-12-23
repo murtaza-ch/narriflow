@@ -336,7 +336,7 @@ export function ClipRow({
 			(option) => option.value === selectedAspectRatio,
 		) ?? clipAspectRatioOptions[0]!;
 	const selectedStatus = queuedAspectRatios.includes(selectedAspectRatio)
-		? "rendering"
+		? "pending"
 		: (selectedVariant?.status ?? "missing");
 	const selectedVariantHasAsset =
 		Boolean(selectedVariant?.hasAsset) &&
@@ -785,7 +785,7 @@ export function ClipRow({
 							const isSelected = option.value === selectedAspectRatio;
 							const isQueued = queuedAspectRatios.includes(option.value);
 							const status = isQueued
-								? "rendering"
+								? "pending"
 								: (variant?.status ?? "missing");
 							const isAvailable = Boolean(variant?.hasAsset) && !isQueued;
 							const isInFlight = status === "pending" || status === "rendering";

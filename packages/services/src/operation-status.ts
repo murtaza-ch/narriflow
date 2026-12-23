@@ -319,7 +319,7 @@ export async function readGenerationLineage(db: PrismaClient | Prisma.Transactio
     const exported = frozen ? await db.clipExport.findUnique({
       where: { id: frozen.exportId },
       select: { id: true, status: true, progress: true, errorCode: true,
-        variants: { orderBy: { createdAt: "asc" }, select: { id: true, status: true, storageKey: true, errorCode: true } } },
+        variants: { orderBy: { aspectRatio: "asc" }, select: { id: true, status: true, storageKey: true, errorCode: true } } },
     }) : null;
     captionedVideo = {
       exportId: frozen?.exportId ?? null,
@@ -389,7 +389,7 @@ export function createOperationStatusReader(prisma: PrismaClient): OperationStat
   async function exportOperation(workspaceId: string, id: string): Promise<OperationStatus> {
     const row = await prisma.clipExport.findFirst({ where: { id, dubId: null, workspaceId, project: { workspaceId, ...accessibleProjectWhere() } },
       select: { projectId: true, clipId: true, status: true, progress: true, errorCode: true,
-        variants: { orderBy: { createdAt: "asc" }, select: { id: true, status: true, storageKey: true, errorCode: true } } } });
+        variants: { orderBy: { aspectRatio: "asc" }, select: { id: true, status: true, storageKey: true, errorCode: true } } } });
     if (!row) throw new Unavailable();
     const derived = deriveExportStatus({ status: row.status, progress: row.progress, errorCode: row.errorCode,
       variants: row.variants.map((variant) => ({ id: variant.id, status: variant.status, hasAsset: Boolean(variant.storageKey), errorCode: variant.errorCode })) });
