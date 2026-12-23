@@ -2923,7 +2923,9 @@ export class WorkflowRunLifecycle {
     const members = await tx.renderGroupMember.findMany({ where: { workflowRunId: ref.workflowRunId, invalidatedAt: null }, select: { clipRenderId: true } });
     const variants = await tx.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) }, workflowRunId: ref.workflowRunId }, select: { id: true, status: true, exportVariantId: true } });
     const terminal = await this.settleTerminalRenderLineage(tx, event, { requestedCount: decision.requested, variants, failureErrorCode: "render_work_set_failed" });
-    await this.appendEvent(tx, { ...event, status: terminal.status, progress: 100, errorCode: terminal.errorCode, transition: `terminal:${terminal.status}`, notification: decision.notify ? terminal.notification : undefined });
+    // "Your clips are ready" is about the clips' own renders, not an export that rendered beside them.
+    const tellPeople = decision.notify && variants.some(variant => variant.exportVariantId === null);
+    await this.appendEvent(tx, { ...event, status: terminal.status, progress: 100, errorCode: terminal.errorCode, transition: `terminal:${terminal.status}`, notification: tellPeople ? terminal.notification : undefined });
     // Finished events first: they report this run's outcome, which the reset below
     // would hide by detaching the rows and moving each export's retryCount on.
     await this.emitFinishedOperations(tx, event);

@@ -213,6 +213,8 @@ suite("Execution restore authority", () => {
     for(let i=0;i<20;i++){const result=await restore.run(reference);if(result.kind==="complete")break;reference=(await readExecutionDispatch(database,result.dispatchIds.at(-1)!))!.reference;}
     expect(await database.ingestJob.findUniqueOrThrow({where:{id:ingest.id}})).toMatchObject({deploymentEpoch:begun.deploymentEpoch,generation:2,status:"queued",claimId:null,executorOwner:null,attemptCount:2,operationDeadlineAt:deadline});
     expect(await database.workflowRun.findUniqueOrThrow({where:{id:stt.id}})).toMatchObject({deploymentEpoch:begun.deploymentEpoch,generation:2,status:"waiting",attemptId:sttToken,attemptCount:2,operationDeadlineAt:deadline,nextPollAt:deadline,leaseOwner:null});
+    // Frozen, so it stays outside the one-queued-render-run index: an export may have a run beside it.
+    expect(await database.workflowRun.findUniqueOrThrow({where:{id:render.id}})).toMatchObject({deploymentEpoch:begun.deploymentEpoch,generation:2,status:"waiting",renderWorkSetGeneration:workSet});
     expect(await database.transcript.findUniqueOrThrow({where:{id:transcript.id}})).toMatchObject({providerRequestId:"captured-request",providerJobId:"captured-job",providerResultDeadlineAt:deadline,workflowAttemptId:sttToken});
     expect(await database.renderGroup.findUniqueOrThrow({where:{id:group.id}})).toMatchObject({deploymentEpoch:begun.deploymentEpoch,generation:2,status:"queued",workSetGeneration:workSet,chargedAttemptCount:0,operationDeadlineAt:deadline,preparationId:null,inputStorageKey:null,inputEtag:null,inputByteLength:null,inputChecksumSha256:null});
     expect(await database.renderGroupMember.count({where:{groupId:group.id}})).toBe(1);

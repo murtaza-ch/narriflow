@@ -132,12 +132,14 @@ export const restoreWorkflowRunsPage: ExecutionRestorePhaseHandler = async (
             select: { id: true },
           })
         : null;
+    // A frozen render run stays `waiting`: a Project may have several, and only one of its render runs may be queued.
+    const frozen = run.stage === "clip_rendering" && run.renderWorkSetFrozenAt !== null;
     await tx.workflowRun.update({
       where: { id: run.id },
       data: {
         deploymentEpoch: page.deploymentEpoch,
         generation: { increment: 1 },
-        status: providerWaiting ? "waiting" : "queued",
+        status: providerWaiting || frozen ? "waiting" : "queued",
         attemptId: providerWaiting ? run.attemptId : null,
         leaseOwner: null,
         leaseExpiresAt: null,
@@ -178,7 +180,7 @@ export const restoreRenderGroupsPage: ExecutionRestorePhaseHandler = async (
     if (group.deploymentEpoch > page.snapshotEpoch) continue;
     if (
       group.workflowRun.deploymentEpoch !== page.deploymentEpoch ||
-      group.workflowRun.status !== "queued" ||
+      group.workflowRun.status !== "waiting" ||
       group.workflowRun.attemptId ||
       group.workflowRun.leaseOwner
     )
