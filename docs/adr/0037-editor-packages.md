@@ -26,6 +26,7 @@ People want to finish a clip in Premiere Pro. The first answer was four download
 ## Consequences
 
 - The Worker and the Modal app must be deployed together: a render input now says what it makes, and each side refuses an input without it. Close admission and let running renders finish first.
+- Push last. A push to `dev` deploys the web app at once, and its export page needs the new Worker. Deploy the Worker and Modal from the commit first.
 - A clip over 10 minutes and a source without a picture have no package.
 - Packages are always 1080p and never carry the Free plan's mark, because the feature is on Pro and Business.
 - Another editor is named in the app only after a package has been opened in it.
