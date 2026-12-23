@@ -168,12 +168,12 @@ bun run check:web-split
 bun run env:check
 ```
 
-Build web with `NEXT_PUBLIC_API_URL` and run `bun run check:web-split -- --bundle` after the build. Fast tests skip database suites. Run every root `test:*:db` command separately with explicit isolated database variables. The guard accepts local `narriflow_serverless_gates_*` databases or the isolated serverless pipeline database, and rejects shared development before connecting. Local verification uses PostgreSQL17 with pgvector and disposable schemas.
+When a web build exists (it needs `NEXT_PUBLIC_API_URL`), `bun run check:web-split -- --bundle` scans it. Fast tests skip database suites. PostgreSQL gates and resource-heavy suites are disabled by owner decision; see [AGENTS.md](AGENTS.md#verification).
 
 [Native Linux CI](apps/media/scripts/gates/native-ci.md) builds the pinned image from tracked files, then runs native and fault tests with no external network or host credentials. Exact golden parity, real cloud fences, storage, restore, quota, latency and idle checks are separate [release gates](.scratch/serverless-cutover/spec.md#7-verification-gates). Record their raw evidence before calling the cutover complete.
 
 ### Local checks before pushing
 
-GitHub Actions CI is disabled. The versioned `.githooks/pre-push` hook runs the checks locally and blocks the push on failure. `bun run prepare` installs the hooks; `bun run verify:local` runs the same verification manually. Use Bun1.3.6 and Node22 or newer.
+GitHub Actions CI is disabled. The versioned `.githooks/pre-push` hook runs the checks locally and blocks the push on failure. `bun run prepare` installs the hooks; `bun run verify:local` runs the same verification manually. Use the Bun version pinned as `packageManager` in `package.json`, and Node 22 or newer.
 
 The hook runs lint, cached types and unit tests, API contracts, the Worker import audit, the browser boundary check and environment consistency. PostgreSQL gates and resource-heavy suites are disabled by owner decision; see `AGENTS.md`.

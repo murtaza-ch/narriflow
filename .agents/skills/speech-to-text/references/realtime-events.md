@@ -35,6 +35,24 @@ Finalize the current transcript segment.
 }
 ```
 
+### update_keyterms
+
+Replace the session's keyterm list without reconnecting. An empty list clears it. The same limits apply as to the `keyterms` connection parameter, and the new list is used from the next commit onward. The SDKs have no helper for this message, so send it directly on the WebSocket connection.
+
+```json
+{
+  "message_type": "update_keyterms",
+  "keyterms": ["ElevenLabs", "Scribe"]
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `message_type` | string | Yes | Always `"update_keyterms"` |
+| `keyterms` | array | Yes | New keyterm list; `[]` clears it |
+
+The server answers with `keyterms_updated` or `keyterms_update_rejected`.
+
 ## Received Events (Server → Client)
 
 All received events use `message_type` as the discriminator field.
@@ -51,7 +69,7 @@ Connection established successfully.
     "sample_rate": 16000,
     "audio_format": "pcm_16000",
     "language_code": "en",
-    "model_id": "scribe_v2_realtime",
+    "model_id": "scribe_v3_live",
     "commit_strategy": "manual",
     "enable_logging": true,
     "include_timestamps": true
@@ -74,6 +92,8 @@ Interim transcription results, updates frequently as audio is processed.
 |-------|------|-------------|
 | `message_type` | string | `"partial_transcript"` |
 | `text` | string | Current partial transcription |
+| `turn_probability` | number \| null | Probability that the speaker has finished their turn. Only sent for models that predict turns (`scribe_v3_live`). WebSocket API only: not yet exposed by the SDK realtime helpers |
+| `language_code` | string \| null | Language of the speech so far in the current turn. Only present when `include_language_detection=true`; `null` until enough text is detected with confidence. The committed transcript's `language_code` is authoritative |
 
 ### final_transcript
 
@@ -194,6 +214,50 @@ Entities detected in a committed segment when the connection includes `entity_de
 | `entities[].entity_type` | string | Detected entity type |
 | `entities[].start_char` | integer | Start character offset in `text` |
 | `entities[].end_char` | integer | End character offset in `text` |
+
+### redacted_transcript
+
+Redacted version of a committed segment. Sent when the connection includes `entity_redaction`.
+
+```json
+{
+  "message_type": "redacted_transcript",
+  "text": "My name is Alice.",
+  "redacted_text": "My name is {NAME_0}."
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `message_type` | string | `"redacted_transcript"` |
+| `text` | string | Committed transcript text that entities were redacted from |
+| `redacted_text` | string | Committed text with each redacted entity replaced by a marker |
+
+### keyterms_updated
+
+An `update_keyterms` list was accepted.
+
+```json
+{
+  "message_type": "keyterms_updated",
+  "keyterm_count": 2
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `message_type` | string | `"keyterms_updated"` |
+| `keyterm_count` | integer | Number of keyterms in the new list |
+
+### keyterms_update_rejected
+
+An `update_keyterms` list was refused. This is not an error: the session keeps its current list and stays open.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `message_type` | string | `"keyterms_update_rejected"` |
+| `reason` | string | `too_many_terms`, `too_many_characters`, or `invalid_keyterm` |
+| `detail` | string | Explanation of the rejection |
 
 ## Error Events
 

@@ -30,12 +30,12 @@ Use `ready-for-agent` for an unclaimed implementation ticket, `claimed` during w
 
 - Blocking edges live in `**Blocked by:**`. They can be relative ticket links or numbered titles within the same effort. A ticket is unblocked only when every blocker is closed.
 - The frontier contains unclaimed, unfinished tickets whose blockers are closed. Choose by ticket number when several are available; independent tickets may run concurrently.
-- Claim by setting `**Status:** claimed` before starting. Each concurrent implementer owns a different ticket and worktree.
+- Claim by setting `**Status:** claimed` before starting. Each concurrent implementer owns a different ticket and a disjoint set of files.
 - Resolve an implementation ticket by satisfying its acceptance criteria, recording verification, and setting `**Status:** done`.
 - Decision tickets also carry `**Type:** research`, `prototype`, `grilling`, or `task`. Record the answer, set `**Status:** resolved`, and append a short answer and link to Decisions-so-far in the map.
 
 ## Implementation close-out
 
-`implement-spec` assembles completed tickets on one integration branch. This tracker closes work through ticket status, so a pull request is created when the user requests one. Mark the spec complete after its tickets and integration verification pass. Keep the repository's pre-production compatibility policy and verification requirements above generic skill guidance.
+Work lands as commits on `dev` in the main checkout. When `implement-spec` calls for an integration branch, implementer worktrees or a merge step, use `dev` instead: give each implementer disjoint files and have it commit named paths. This tracker closes work through ticket status, so a pull request is created only when the user requests one. Mark the spec complete after its tickets and integration verification pass. Keep the repository's pre-production compatibility policy and verification requirements above generic skill guidance.
 
 `triage` is not installed. There is no external triage queue or separate triage-label configuration. New tickets produced by `to-tickets` already use `ready-for-agent`.
