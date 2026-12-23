@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from narriflow_media.control import ExecutionControlError
-from narriflow_media.fetch import SHARPER_TRANSFER_SECONDS,FileSnapshot,SourceFetchFailure
+from narriflow_media.fetch import SHARPER_REMUX_SECONDS,SHARPER_TRANSFER_SECONDS,FileSnapshot,SourceFetchFailure
 from narriflow_media.file_source_runtime import publish_original
 from narriflow_media.source_runtime import run_fetch_source,run_pin_source,run_service_youtube_source
 from narriflow_media.transfer import WorkPackage, _wire
@@ -141,7 +141,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=60)
         class Runtime:
             async def download(self,source,work,attempts=None,timeout=None):return work/"original.mp4","video/mp4"
-            async def remux_faststart(self,path,work):return path
+            async def remux_faststart(self,path,work,*,timeout):return path
         for code,expected,retryable in [("source_audio_video_mismatch","source_download_failed",True),("ingest_max_duration_exceeded","ingest_max_duration_exceeded",False)]:
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory, \
                     patch("narriflow_media.source_runtime.publish_original",side_effect=SourceFetchFailure(code)):
@@ -159,7 +159,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
         class Runtime:
             async def download(self,source,work,attempts=None,timeout=None):
                 path=work/"original.mp4";path.write_bytes(b"v");return path,"video/mp4"
-            async def remux_faststart(self,path,work):return path
+            async def remux_faststart(self,path,work,*,timeout):return path
             async def probe(self,path):return {"durationSec":60.0,"hasAudio":True,"hasVideo":path.name=="original.mp4","probeVersion":"normalized-probe-v1",
                 "facts":{"audios":[{"index":1,"codec":"aac","sampleRate":48000,"channels":2,"startTimeSec":0}],"videos":[]}}
             async def hash(self,path):return FileSnapshot.read(path),hashlib.sha256(path.read_bytes()).hexdigest()
@@ -193,8 +193,9 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             async def download(self,source,work,attempts=None,timeout=None):
                 step("download",work);assert timeout==(SHARPER_TRANSFER_SECONDS if work.name=="sharper" else 2700)
                 path=work/"original.bin";path.write_bytes(b"raw");return path,"video/mp4"
-            async def remux_faststart(self,path,work):
-                step("remux",work);output=work/"original.mp4";path.rename(output);return output
+            async def remux_faststart(self,path,work,*,timeout):
+                step("remux",work);assert timeout==(SHARPER_REMUX_SECONDS if work.name=="sharper" else 1800)
+                output=work/"original.mp4";path.rename(output);return output
             async def probe(self,path):
                 seconds=120.0-(cut_sound if path.name=="audio.m4a" and path.parent.name=="sharper" else 0)
                 original=path.name=="original.mp4"

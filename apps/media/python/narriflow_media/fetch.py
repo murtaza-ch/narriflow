@@ -28,6 +28,9 @@ _logger = logging.getLogger(__name__)
 # 1080p. Measured 2026-12-22: 3 to 89 MB/s, and 0.3 to 0.8 MB per second of 4K video (3 in HDR). At
 # 16 MB/s a 3-hour 4K60 talk (8.7 GB) just fits, and 35 minutes of the operation stay for 1080p.
 SHARPER_TRANSFER_SECONDS = 600
+# Rewriting that file with its index first. Measured: 5.7 and 8.9 s for 1.8 GB, so about 55 s for the
+# largest file (10 GiB). Past five times that it has stalled, and 1080p still needs the time.
+SHARPER_REMUX_SECONDS = 300
 
 
 class SourceFetchFailure(RuntimeError):
