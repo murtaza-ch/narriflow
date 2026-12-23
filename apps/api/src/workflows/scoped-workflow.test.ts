@@ -78,6 +78,27 @@ test("a wake interrupts a command that is waiting for a busy delivery", async ()
   expect(commands).toEqual(["start", "dispatch"]);
 });
 
+test("a wait that times out a moment early runs the command again; an error long before the deadline still fails", async () => {
+  const run = async (waitMs: number) => {
+    const commands: string[] = [];
+    class Probe extends ScopedDomainWorkflow {
+      protected readonly workflowKind = "operation_driver" as const;
+      protected override command(input: WorkflowCommand) {
+        return commandOf({ operation_driver: { render_group: async command => {
+          commands.push(command.wake.type);
+          return commands.length === 1 ? { type: "wait", until: new Date(Date.now() + waitMs).toISOString(), deliveryId: reference.dispatchId } : { type: "complete", disposition: "terminal" };
+        } } })(input, this.env);
+      }
+    }
+    const step = { do: (_name: string, _options: unknown, work: () => unknown) => work(), waitForEvent: async () => { throw new Error("WorkflowTimeoutError: Execution timed out after 14920ms"); } };
+    const workflow = new (Probe as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, {});
+    await workflow.run({ instanceId: (await executionDispatchIdentity(reference)).instanceId, payload: reference }, step);
+    return commands;
+  };
+  expect(await run(1_000)).toEqual(["start", "deadline"]);
+  await expect(run(60_000)).rejects.toThrow("WorkflowTimeoutError");
+});
+
 test("a failed maintenance command reports its dispatch, never the cursor or the attempt token in it", async () => {
   const { installFailureReporter } = await import("@narriflow/services/log-failure");
   const { createFailureReporter } = await import("../failure-reporter");

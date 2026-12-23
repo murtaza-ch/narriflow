@@ -12,6 +12,7 @@ import { type CommandScope, runScopedCommand } from "./scoped-command";
 import { assertMetadataBound, dispatchContinuationInstanceId, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowCommand, type WorkflowDirective, type WorkflowKind, type WorkflowWake } from "./protocol";
 
 const MAX_COMMAND_STEPS = 512;
+const WAIT_TIMEOUT_SKEW_MS = 5_000;
 /** Runs one command of a step, in its own database scope. */
 export function createStepCommand(command = (env: ApiWorkerBindings): CommandScope => ({
   registry: () => workflowDomainRegistry(env),
@@ -63,8 +64,9 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
       try {
         received = await step.waitForEvent(`wait-${index}`, { type: WORKFLOW_DISPATCH_EVENT, timeout: Math.max(1_000, until - Date.now()) });
       } catch (cause) {
-        // A platform error before the observed deadline is not an expiry.
-        if (Date.now() < until) throw cause;
+        // A platform error before the observed deadline is not an expiry. The platform's own timeout can fire a
+        // moment before this clock reaches it, so the last seconds count as one: a command reads its deadline again.
+        if (Date.now() < until - WAIT_TIMEOUT_SKEW_MS) throw cause;
         wake = { type: "deadline", until: directive.until, deliveryId: directive.deliveryId, ...(directive.deadline ? { deadline: directive.deadline } : {}) };
         continue;
       }
