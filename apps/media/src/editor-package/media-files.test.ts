@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { compileClipCompositionCommand } from "../composition-ffmpeg-adapter";
+import { compileClipCompositionCommand, MIXED_AUDIO_FILTER } from "../composition-ffmpeg-adapter";
 import { sourceFrameGridFilter } from "../source-frame-grid";
 import { cutClipVideo } from "./editor-package.fixtures";
 import { dialogueAudio, dialoguePartArgs, picturePartArgs, sourceArgs, stemArgs, stemAudio } from "./media-files";
@@ -33,37 +33,35 @@ test("each stem keeps its own sounds, and together they are the whole mix", () =
 
 const DUCKING = "volume='if(between(t,0.9000,1.0000),(1.0000+(t-0.9000)/0.1000*(-0.7000)),if(between(t,1.0000,2.0000),0.3000,if(between(t,2.0000,2.2000),(0.3000+(t-2.0000)/0.2000*(0.7000)),1)))':eval=frame";
 const CLIP_FADES = "afade=t=in:st=0:d=0.040,afade=t=out:st=5.880:d=0.120[outa]";
-const entry = (index: number, layout = "stereo") => `;[outa]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=${layout},asetpts=N/SR/TB,apad[entry${index}]`;
+/** What follows the video's own mix: one clock for the samples, then silence to the end of the picture. */
+const STEM = ";[outa]asetpts=N/SR/TB,apad[stem]";
 
-test("the music stem places each block in its own graph, as the mix does", () => {
-  expect(stemArgs({ audio, stem: "music", channels: 2, clipDurationSec: 6, durationSec: 6.006, outputPath: "/w/music.wav" })).toEqual([
+test("the music stem is the video's mix with only the music in it", () => {
+  expect(stemArgs({ audio, stem: "music", clipDurationSec: 6, durationSec: 6.006, outputPath: "/w/music.wav" })).toEqual([
     "-y", "-stream_loop", "-1", "-i", "/assets/music-0.mp3", "-stream_loop", "-1", "-i", "/assets/music-1.mp3",
-    "-filter_complex", `[0:a]atrim=start=0.000:duration=3.000,asetpts=PTS-STARTPTS,volume=0.500,afade=t=in:st=0:d=0.500,apad,atrim=duration=6.000,${DUCKING}[music0a];[music0a]${CLIP_FADES}${entry(0)}`,
-    "-filter_complex", `[1:a]atrim=start=0.000:duration=3.000,asetpts=PTS-STARTPTS,volume=0.500,afade=t=in:st=0:d=0.500,adelay=3000:all=1,asetpts=N/SR/TB,apad,atrim=duration=6.000,${DUCKING}[music0a];[music0a]${CLIP_FADES}${entry(1)}`,
-    "-filter_complex", "[entry0][entry1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,aformat=sample_fmts=fltp:channel_layouts=stereo[stem]",
+    "-filter_complex", [
+      `[0:a]${MIXED_AUDIO_FILTER},atrim=start=0.000:duration=3.000,asetpts=PTS-STARTPTS,volume=0.500,afade=t=in:st=0:d=0.500,apad,atrim=duration=6.000,${DUCKING}[music0a]`,
+      `[1:a]${MIXED_AUDIO_FILTER},atrim=start=0.000:duration=3.000,asetpts=PTS-STARTPTS,volume=0.500,afade=t=in:st=0:d=0.500,adelay=3000:all=1,asetpts=N/SR/TB,apad,atrim=duration=6.000,${DUCKING}[music1a]`,
+      `[music0a][music1a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,${CLIP_FADES}`,
+    ].join(";") + STEM,
     "-map", "[stem]", "-t", "6.006000", "-ar", "48000", "-c:a", "pcm_f32le", "/w/music.wav",
   ]);
 });
 
-test("the sound effects stem follows a mono mix, at full level on both sides", () => {
-  const args = stemArgs({ audio, stem: "soundEffects", channels: 1, clipDurationSec: 6, durationSec: 6, outputPath: "/w/sfx.wav" });
+test("the sound effects stem places every effect at its time", () => {
+  const args = stemArgs({ audio, stem: "soundEffects", clipDurationSec: 6, durationSec: 6, outputPath: "/w/sfx.wav" });
   expect(args.slice(0, 5)).toEqual(["-y", "-i", "/assets/effect-0.wav", "-i", "/assets/effect-1.wav"]);
-  expect(graphs(args)).toEqual([
-    `[0:a]adelay=2000:all=1,volume=0.600,atrim=duration=3.000,apad,atrim=duration=6.000,asetpts=PTS-STARTPTS[sfx0a];[sfx0a]${CLIP_FADES}${entry(0, "mono")}`,
-    `[1:a]adelay=4500:all=1,volume=0.600,atrim=duration=5.500,apad,atrim=duration=6.000,asetpts=PTS-STARTPTS[sfx0a];[sfx0a]${CLIP_FADES}${entry(1, "mono")}`,
-    "[entry0][entry1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,aformat=sample_fmts=fltp:channel_layouts=mono,pan=stereo|c0=c0|c1=c0[stem]",
-  ]);
-});
-
-test("a stem with one sound needs no mixing step", () => {
-  const one = { ...audio, soundEffects: audio.soundEffects.slice(0, 1) };
-  expect(graphs(stemArgs({ audio: one, stem: "soundEffects", channels: 2, clipDurationSec: 6, durationSec: 6, outputPath: "/w/sfx.wav" })).at(-1)).toBe("[entry0]aformat=sample_fmts=fltp:channel_layouts=stereo[stem]");
+  expect(graphs(args)).toEqual([[
+    `[0:a]${MIXED_AUDIO_FILTER},adelay=2000:all=1,asetpts=N/SR/TB,volume=0.600,atrim=duration=3.000,apad,atrim=duration=6.000,asetpts=PTS-STARTPTS[sfx0a]`,
+    `[1:a]${MIXED_AUDIO_FILTER},adelay=4500:all=1,asetpts=N/SR/TB,volume=0.600,atrim=duration=5.500,apad,atrim=duration=6.000,asetpts=PTS-STARTPTS[sfx1a]`,
+    `[sfx0a][sfx1a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,${CLIP_FADES}`,
+  ].join(";") + STEM]);
 });
 
 test("the picture keeps its encoded frames, and the dialogue lasts as long as the picture", () => {
   expect(picturePartArgs("/w/stage.mov", "/w/picture.mp4")).toEqual(["-y", "-i", "/w/stage.mov", "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", "/w/picture.mp4"]);
-  expect(dialoguePartArgs({ stagePath: "/w/stage.mov", channels: 2, durationSec: 6.006, outputPath: "/w/dialogue.wav" }))
-    .toEqual(["-y", "-i", "/w/stage.mov", "-map", "0:a:0", "-vn", "-af", "aformat=sample_fmts=fltp:channel_layouts=stereo,apad", "-t", "6.006000", "-ar", "48000", "-c:a", "pcm_f32le", "/w/dialogue.wav"]);
+  expect(dialoguePartArgs({ stagePath: "/w/stage.mov", durationSec: 6.006, outputPath: "/w/dialogue.wav" }))
+    .toEqual(["-y", "-i", "/w/stage.mov", "-map", "0:a:0", "-vn", "-af", `${MIXED_AUDIO_FILTER},apad`, "-t", "6.006000", "-ar", "48000", "-c:a", "pcm_f32le", "/w/dialogue.wav"]);
 });
 
 test("the original footage is cut from its window at the timeline's rate, with sound only when it has some", () => {

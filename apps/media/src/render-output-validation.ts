@@ -7,7 +7,7 @@ import {
 } from "@narriflow/validators";
 import type { OmittedGlyph } from "./caption-glyphs";
 import {
-	DUB_OUTPUT_AUDIO,
+	MIXED_AUDIO,
 	OUTPUT_PIXEL_FORMAT,
 	renderOutputFrameRate,
 	rendersConvertedSdr,
@@ -137,9 +137,8 @@ export class RenderOutputInvalid extends WorkflowFailure {
 }
 
 /** Same plan and bound schedule used by the compiler, shared with the golden
- * runner. No new delivery rate/channel standard is imposed on source audio.
- * Mixed assets negotiate their format in FFmpeg; exact source facts apply to
- * the single-source path, while all paths require a valid measured AAC format. */
+ * runner. The source's own sound keeps its rate and channels; anything mixed or
+ * joined, and a dub, is delivered in `MIXED_AUDIO`. */
 export function compositionOutputExpectation(input: {
 	plan: ClipCompositionPlan;
 	targetId: string;
@@ -184,17 +183,11 @@ export function compositionOutputExpectation(input: {
 		sampleAspectRatio: { numerator: 1, denominator: 1 },
 		variableFrameSpacing: sceneAudio,
 		audio: hasAudio
-			? dub
-				? mixed
-					? {}
-					: { ...DUB_OUTPUT_AUDIO }
+			? mixed || dub
+				? { ...MIXED_AUDIO }
 				: {
-						...(!mixed && sourceAudio?.sampleRate
-							? { sampleRate: sourceAudio.sampleRate }
-							: {}),
-						...(!mixed && sourceAudio?.channels
-							? { channels: sourceAudio.channels }
-							: {}),
+						...(sourceAudio?.sampleRate ? { sampleRate: sourceAudio.sampleRate } : {}),
+						...(sourceAudio?.channels ? { channels: sourceAudio.channels } : {}),
 					}
 			: null,
 		color: converted

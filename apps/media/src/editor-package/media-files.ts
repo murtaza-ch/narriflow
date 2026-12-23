@@ -1,5 +1,5 @@
 import type { FrameRate } from "@narriflow/validators";
-import { type BoundCompositionAudioRenderRequest, buildAudioMixFilter, type CompositionEncoder, httpSourceInputArgs } from "../composition-ffmpeg-adapter";
+import { type BoundCompositionAudioRenderRequest, buildAudioMixFilter, type CompositionEncoder, httpSourceInputArgs, MIXED_AUDIO, MIXED_AUDIO_FILTER } from "../composition-ffmpeg-adapter";
 import { hdrColorOf, hdrToSdrChain } from "../hdr-to-sdr";
 import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "../source-frame-grid";
 import type { WorkerMediaInspection } from "../worker-process";
@@ -8,18 +8,7 @@ import type { SourceWindow } from "./manifest";
 const rateText = (rate: FrameRate) => `${rate.numerator}/${rate.denominator}`;
 /** Floating point: a stem can be louder than full scale where the whole mix is not, and must not clip on its own. */
 export const SOUND_CODEC = "pcm_f32le";
-const WAV = ["-ar", "48000", "-c:a", SOUND_CODEC];
-
-/** Files the stems read: 1 for a mono mix, else 2. FFmpeg gives a mix the channels of its first input. */
-export type MixChannels = 1 | 2;
-
-/**
- * The mix's own channel layout, delivered as stereo. A mono mix plays at full level from both sides; FFmpeg's own
- * mono-to-stereo step would make it 3 dB quieter than the video.
- */
-function stereoOf(channels: MixChannels): string {
-  return channels === 1 ? "aformat=sample_fmts=fltp:channel_layouts=mono,pan=stereo|c0=c0|c1=c0" : "aformat=sample_fmts=fltp:channel_layouts=stereo";
-}
+const WAV = ["-ar", String(MIXED_AUDIO.sampleRate), "-c:a", SOUND_CODEC];
 
 /** The dialogue path of the bound mix: everything but its music and sound effects. */
 export function dialogueAudio(audio: BoundCompositionAudioRenderRequest): BoundCompositionAudioRenderRequest {
@@ -42,39 +31,29 @@ export function picturePartArgs(stagePath: string, outputPath: string): string[]
   return ["-y", "-i", stagePath, "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", outputPath];
 }
 
-/** Every sound file lasts as long as the picture, in whole frames. */
-export function dialoguePartArgs(input: { stagePath: string; channels: MixChannels; durationSec: number; outputPath: string }): string[] {
-  return ["-y", "-i", input.stagePath, "-map", "0:a:0", "-vn", "-af", `${stereoOf(input.channels)},apad`, "-t", input.durationSec.toFixed(6), ...WAV, input.outputPath];
+/** The stage's dialogue as the mix plays it. Every sound file lasts as long as the picture, in whole frames. */
+export function dialoguePartArgs(input: { stagePath: string; durationSec: number; outputPath: string }): string[] {
+  return ["-y", "-i", input.stagePath, "-map", "0:a:0", "-vn", "-af", `${MIXED_AUDIO_FILTER},apad`, "-t", input.durationSec.toFixed(6), ...WAV, input.outputPath];
 }
 
+/** The video's own mix with only one kind of sound in it. */
 export function stemArgs(input: {
   audio: BoundCompositionAudioRenderRequest;
   stem: "music" | "soundEffects";
-  channels: MixChannels;
   clipDurationSec: number;
   durationSec: number;
   outputPath: string;
 }): string[] {
   const audio = stemAudio(input.audio, input.stem);
-  const layout = `aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=${input.channels === 1 ? "mono" : "stereo"}`;
-  // One graph for each entry. In a graph with several inputs `adelay` can be asked for sound before its own input has
-  // any, and then it drops the delay: the entry plays at the start of the clip.
-  const entries = audio[input.stem].map((entry, index) => buildAudioMixFilter({
-    audio: { ...audio, [input.stem]: [entry] },
-    clipDurationSec: input.clipDurationSec,
-    musicInputIndexes: input.stem === "music" ? [index] : [],
-    sfxInputIndexes: input.stem === "soundEffects" ? [index] : [],
-    // A looped MP3 leaves a small time gap at each join. The video's mix plays the samples back to back, so this does
-    // too, and the silence after them is added here: FFmpeg ends the next graph early otherwise.
-  }) + `;[outa]${layout},asetpts=N/SR/TB,apad[entry${index}]`);
-  const labels = entries.map((_, index) => `[entry${index}]`).join("");
-  const mix = entries.length > 1 ? `amix=inputs=${entries.length}:duration=first:dropout_transition=0:normalize=0,` : "";
+  const music = input.stem === "music";
+  const indexes = audio[input.stem].map((_, index) => index);
+  const mix = buildAudioMixFilter({ audio, clipDurationSec: input.clipDurationSec, musicInputIndexes: music ? indexes : [], sfxInputIndexes: music ? [] : indexes });
   return [
     "-y",
     // Music loops past its end, as in the video.
-    ...audio[input.stem].flatMap((entry) => [...(input.stem === "music" ? ["-stream_loop", "-1"] : []), "-i", entry.path]),
-    ...entries.flatMap((graph) => ["-filter_complex", graph]),
-    "-filter_complex", `${labels}${mix}${stereoOf(input.channels)}[stem]`,
+    ...audio[input.stem].flatMap((sound) => [...(music ? ["-stream_loop", "-1"] : []), "-i", sound.path]),
+    // A looped MP3 leaves a small time gap at each join. The video plays its samples back to back, so this does too.
+    "-filter_complex", `${mix};[outa]asetpts=N/SR/TB,apad[stem]`,
     "-map", "[stem]", "-t", input.durationSec.toFixed(6), ...WAV, input.outputPath,
   ];
 }

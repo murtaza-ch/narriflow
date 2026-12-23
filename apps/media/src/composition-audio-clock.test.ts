@@ -13,6 +13,7 @@ import {
   bindCompositionPlanAudioInputs,
   compileClipCompositionCommand,
   compileCompositionPlanAudioSchedule,
+  MIXED_AUDIO_FILTER,
 } from "./composition-ffmpeg-adapter";
 import { buildClipCutPlan } from "./tasks/cut-plan";
 import { findAudioTimestampGaps, inspectAudioTimestampGaps, productionWorkerProcessModule, withAudioTimestampGaps, type WorkerMediaInspection, WorkerProcessFailure, type WorkerProcessRequest } from "./worker-process";
@@ -170,7 +171,7 @@ describe("source audio clock predicate", () => {
     expect(cut).toContain("[composition_source_audio_clock]atrim=start=1.800:end=4.000");
     expect(cut).not.toContain("[0:a:0]atrim");
     const mixed = graphOf(plannedCommand({ startSec: 0, endSec: 4, source: late, music: { path: "/music.wav", durationSec: 4 } }).args);
-    expect(mixed).toContain("[composition_source_audio_clock]atrim=duration=4.000");
+    expect(mixed).toContain(`[composition_source_audio_clock]${MIXED_AUDIO_FILTER},atrim=duration=4.000`);
     const scene = graphOf(plannedCommand({ startSec: 0, endSec: 4, source: late, scene: { path: "/scene.mp4", anchorSec: 1, durationSec: 1 } }).args);
     expect(scene).toContain("[composition_source_audio_clock]asplit=2");
   });

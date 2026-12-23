@@ -15,7 +15,7 @@ import {
   buildEditorPackageManifest, DIALOGUE_PATH, type EditorPackageManifest, type EditorPackagePiece, manifestMediaPaths, MUSIC_PATH, packageTarget,
   PICTURE_PATH, pictureLayers, planWithLayers, SFX_PATH, SOURCE_PATH, sourceWindow, SUBTITLES_PATH,
 } from "./manifest";
-import { dialogueAudio, dialoguePartArgs, type MixChannels, picturePartArgs, SOUND_CODEC, sourceArgs, stemArgs } from "./media-files";
+import { dialogueAudio, dialoguePartArgs, picturePartArgs, SOUND_CODEC, sourceArgs, stemArgs } from "./media-files";
 import { type PieceColor, pieceColor, pieceCommand, type PieceStage } from "./pieces";
 import { editorPackageXml } from "./xmeml";
 
@@ -108,25 +108,14 @@ export async function buildEditorPackage(input: EditorPackageInput): Promise<{ m
   const frames = Math.round(picture.decoded.video.durationSec * fps);
   const durationSec = frames / fps;
 
-  // Sound. A mono voice under stereo music can make a mono or a stereo video: FFmpeg settles that inside the graph. The
-  // first frame of the real mix shows which, and every sound file then follows it.
-  let mixChannels = stageSound.channels;
-  if (presence.music || presence.soundEffects) {
-    const sample = work("mix-sample.mov");
-    const mix = compileClipCompositionCommand({ ...video, plan: picturePlan, outputPath: sample, assets: pictureAssets });
-    await input.run([...mix.slice(0, -1), "-frames:v", "1", "-frames:a", "1", sample], { durationSec: plan.editedDurationSec, hdr: input.hasHdrAssets });
-    mixChannels = (await probe(sample, "a:0")).channels;
-    await rm(sample);
-  }
-  const channels: MixChannels = mixChannels === 1 ? 1 : 2;
   if (stageSound.channels > 0) {
-    await input.run(dialoguePartArgs({ stagePath: pictureStage, channels, durationSec, outputPath: file(DIALOGUE_PATH) }), { durationSec });
+    await input.run(dialoguePartArgs({ stagePath: pictureStage, durationSec, outputPath: file(DIALOGUE_PATH) }), { durationSec });
     await keep(DIALOGUE_PATH);
   }
   await rm(pictureStage);
   for (const [stem, path] of [["music", MUSIC_PATH], ["soundEffects", SFX_PATH]] as const) {
     if (!presence[stem]) continue;
-    await input.run(stemArgs({ audio: video.audio, stem, channels, clipDurationSec: plan.editedDurationSec, durationSec, outputPath: file(path) }), { durationSec });
+    await input.run(stemArgs({ audio: video.audio, stem, clipDurationSec: plan.editedDurationSec, durationSec, outputPath: file(path) }), { durationSec });
     await keep(path);
   }
   between(PROGRESS.pictureCheck, PROGRESS.sound)(0.25);

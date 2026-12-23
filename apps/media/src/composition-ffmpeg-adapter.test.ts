@@ -30,6 +30,7 @@ import {
 	compileCompositionPlanVideo,
 	compileCompositionPlanVisualLayers,
 	bindCompositionPlanAudioInputs,
+	MIXED_AUDIO_FILTER,
 } from "./composition-ffmpeg-adapter";
 import { CAPTION_FONTS_DIRECTORY } from "@narriflow/caption-fonts";
 import { renderCaptionTrack } from "./caption-ass";
@@ -2491,7 +2492,7 @@ describe("composition FFmpeg adapter", () => {
 			});
 			expect(audio.outputLabel).toBe("[composition_scene_audio]");
 			expect(audio.filterParts.join(";")).toContain(
-				"[2:a]atrim=start=0.000:end=1.000",
+				`[2:a]${MIXED_AUDIO_FILTER},atrim=start=0.000:end=1.000`,
 			);
 			expect(audio.filterParts.join(";")).toContain("volume=0.650");
 			expect(audio.filterParts.join(";")).toContain("concat=n=5:v=0:a=1");
@@ -3033,8 +3034,8 @@ describe("composition FFmpeg adapter", () => {
 				"error",
 				"-i",
 				outputPath,
-				"-ac",
-				"1",
+				"-af",
+				"pan=mono|c0=c0",
 				"-ar",
 				"48000",
 				"-f",

@@ -6,7 +6,8 @@ import {
 	bindCompositionPlanAudioInputs,
 	compileClipCompositionCommand,
 	compileCompositionPlanAudioSchedule,
-	DUB_OUTPUT_AUDIO,
+	MIXED_AUDIO,
+	MIXED_AUDIO_FILTER,
 } from "./composition-ffmpeg-adapter";
 import { dubScenarios, planScenario, scenarioArgs, scenarioProbe } from "./composition-dub-fixture";
 import goldenArgs from "./__fixtures__/composition-no-dub-args.json";
@@ -44,7 +45,7 @@ describe("a dub is the dialogue of every builder", () => {
 		expect(inputs.at(-1)).toBe(DUB_PATH);
 		expect(inputs.filter((path) => path === DUB_PATH)).toHaveLength(1);
 		const dubIndex = inputs.length - 1;
-		expect(graph).toContain(`[${dubIndex}:a]aresample=${DUB_OUTPUT_AUDIO.sampleRate},aformat=channel_layouts=stereo,apad,atrim=duration=`);
+		expect(graph).toContain(`[${dubIndex}:a]aresample=${MIXED_AUDIO.sampleRate},aformat=channel_layouts=stereo,apad,atrim=duration=`);
 		// The original audio is never read, aligned or cut.
 		expect(graph).not.toContain("[0:a");
 		expect(graph).not.toContain("composition_source_audio_clock");
@@ -76,13 +77,13 @@ describe("a dub is the dialogue of every builder", () => {
 		const graph = graphOf(scenarioArgs({ builder: "single", scenes: true }, DUB_PATH));
 		expect(graph).toContain("atrim=duration=6.000,asetpts=PTS-STARTPTS[composition_dub_audio]");
 		expect(graph).toContain("[composition_dub_audio]asplit=2[composition_source_audio_0][composition_source_audio_1]");
-		expect(graph).toContain("[composition_source_audio_0]atrim=start=0.000:end=1.000,asetpts=PTS-STARTPTS,apad,atrim=duration=1.000[composition_scene_audio_0]");
+		expect(graph).toContain(`[composition_source_audio_0]${MIXED_AUDIO_FILTER},atrim=start=0.000:end=1.000,asetpts=PTS-STARTPTS,apad,atrim=duration=1.000[composition_scene_audio_0]`);
 		expect(graph).toContain("concat=n=3:v=0:a=1[composition_scene_audio]");
 	});
 
 	test("music and the dub mix through the same mix, dialogue first", () => {
 		const graph = graphOf(scenarioArgs({ builder: "single", music: true }, DUB_PATH));
-		expect(graph).toContain("[composition_dub_audio]atrim=duration=6.000,asetpts=PTS-STARTPTS[maina]");
+		expect(graph).toContain(`[composition_dub_audio]${MIXED_AUDIO_FILTER},atrim=duration=6.000,asetpts=PTS-STARTPTS[maina]`);
 		expect(graph).toContain("amix=inputs=2:duration=first");
 	});
 
@@ -138,8 +139,10 @@ describe("output validation expects what the dub's filter produces", () => {
 		expect(expectation({ builder: "single", sourceHasAudio: false }, false, scenarioProbe({ builder: "single", sourceHasAudio: false }))).toBeNull();
 	});
 
-	test("a dub mixed with music asserts presence only, like any mix", () => {
-		expect(expectation({ builder: "single", music: true }, true, probe([{ sampleRate: 44_100, channels: 2 }]))).toEqual({});
+	test("anything mixed is the delivery format, with a dub or without", () => {
+		for (const dub of [true, false]) {
+			expect(expectation({ builder: "single", music: true }, dub, probe([{ sampleRate: 44_100, channels: 1 }]))).toEqual({ sampleRate: 48_000, channels: 2 });
+		}
 	});
 
 	test("without a dub the source's facts still decide", () => {

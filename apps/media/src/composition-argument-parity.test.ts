@@ -45,8 +45,9 @@ test("CFR render and preview argument arrays remain byte-identical to the commit
           encoder: { preset: "veryfast", crf: "21" },
           assets: { subtitlePath: null, ...(scenario.builder === "broll" ? { broll: { "broll:clip": "/tmp/broll.mp4" } } : {}) },
         };
-        // Footage has since moved from the default scaler to lanczos.
-        expect(JSON.stringify(current.compileClipCompositionCommand(input)).replaceAll(":flags=lanczos", "")).toBe(JSON.stringify(previous.compileClipCompositionCommand(input)));
+        // Footage has since moved from the default scaler to lanczos, and the
+        // inputs of a mix or a join are first put in one sound format.
+        expect(JSON.stringify(current.compileClipCompositionCommand(input)).replaceAll(":flags=lanczos", "").replaceAll(`${current.MIXED_AUDIO_FILTER},`, "")).toBe(JSON.stringify(previous.compileClipCompositionCommand(input)));
       }
     }
     for (const hasAudio of [false, true]) {

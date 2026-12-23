@@ -6,6 +6,7 @@ import {
   bindCompositionPlanAudioInputs,
   compileClipCompositionCommand,
   compileCompositionPlanAudioSchedule,
+  MIXED_AUDIO,
 } from "./composition-ffmpeg-adapter";
 import { productionWorkerProcessModule } from "./worker-process";
 
@@ -36,7 +37,8 @@ test.each([
     await execute(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", audioPath]);
     await execute([
       "-f", "lavfi", "-i", "color=red:s=90x160:r=10:d=1",
-      "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=1",
+      // On the left only: joined to a mono voice, it must stay there.
+      "-f", "lavfi", "-i", "aevalsrc='0.125*sin(2*PI*880*t)|0':s=48000:d=1",
       "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", scenePath,
     ]);
     if (music) await execute(["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=3", musicPath]);
@@ -76,16 +78,18 @@ test.each([
       encoder: { preset: "ultrafast", crf: "24" },
       assets: { subtitlePath: null, scenes: { [sceneRef]: { path: scenePath, kind: "video", hasAudio: true } }, ...(mode === "broll" ? { broll: { "broll:clip": videoPath } } : {}) },
     }));
-    const decoded = await execute(["-i", outputPath, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"]);
+    const decoded = await execute(["-i", outputPath, "-map", "0:a:0", "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1"]);
     const samples = new DataView(decoded.stdout.buffer, decoded.stdout.byteOffset, decoded.stdout.byteLength);
-    expect(samples.byteLength / 4 / 48000).toBeGreaterThan(2.9);
-    const amplitude = (frequency: number, startSec: number, endSec: number) => {
+    const frames = samples.byteLength / 4 / MIXED_AUDIO.channels;
+    expect(frames / MIXED_AUDIO.sampleRate).toBeGreaterThan(2.9);
+    expect(frames / MIXED_AUDIO.sampleRate).toBeLessThan(3.1);
+    const amplitude = (frequency: number, startSec: number, endSec: number, side: 0 | 1) => {
       const start = Math.round(startSec * 48000);
-      const end = Math.min(Math.round(endSec * 48000), samples.byteLength / 4);
+      const end = Math.min(Math.round(endSec * 48000), frames);
       let real = 0;
       let imaginary = 0;
       for (let index = start; index < end; index++) {
-        const value = samples.getFloat32(index * 4, true);
+        const value = samples.getFloat32((index * 2 + side) * 4, true);
         const angle = 2 * Math.PI * frequency * index / 48000;
         real += value * Math.cos(angle);
         imaginary += value * Math.sin(angle);
@@ -93,9 +97,11 @@ test.each([
       return 2 * Math.hypot(real, imaginary) / (end - start);
     };
     // FFmpeg's sine source has amplitude 1/8. Only the Scene's own 50% gain applies.
-    expect(amplitude(880, 1.2, 1.8)).toBeCloseTo(0.0625, 2);
-    expect(amplitude(440, 0.2, 0.8)).toBeCloseTo(muted ? 0 : 0.03125, 2);
-    expect(amplitude(440, 2.2, 2.8)).toBeCloseTo(muted ? 0 : 0.03125, 2);
-    if (music) expect(amplitude(220, 1.2, 1.8)).toBeCloseTo(0.025, 2);
+    for (const side of [0, 1] as const) {
+      expect(amplitude(880, 1.2, 1.8, side)).toBeCloseTo(side === 0 ? 0.0625 : 0, 2);
+      expect(amplitude(440, 0.2, 0.8, side)).toBeCloseTo(muted ? 0 : 0.03125, 2);
+      expect(amplitude(440, 2.2, 2.8, side)).toBeCloseTo(muted ? 0 : 0.03125, 2);
+      if (music) expect(amplitude(220, 1.2, 1.8, side)).toBeCloseTo(0.025, 2);
+    }
   });
 }, 30_000);

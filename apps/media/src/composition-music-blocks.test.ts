@@ -6,6 +6,7 @@ import {
   bindCompositionPlanAudioInputs,
   compileClipCompositionCommand,
   compileCompositionPlanAudioSchedule,
+  MIXED_AUDIO_FILTER,
 } from "./composition-ffmpeg-adapter";
 import { scenarioProbe } from "./composition-dub-fixture";
 import { productionWorkerProcessModule } from "./worker-process";
@@ -78,7 +79,7 @@ describe("music block audio filter", () => {
   test("a faded block fades block-relative before adelay, then pads and trims to the clip", () => {
     const intro = branch("[music0a]");
     const head =
-      "[1:a]atrim=start=1.500:duration=4.000,asetpts=PTS-STARTPTS,volume=0.500,afade=t=in:st=0:d=1.000,afade=t=out:st=3.500:d=0.500,adelay=2000:all=1,asetpts=N/SR/TB,apad,atrim=duration=10.000";
+      `[1:a]${MIXED_AUDIO_FILTER},atrim=start=1.500:duration=4.000,asetpts=PTS-STARTPTS,volume=0.500,afade=t=in:st=0:d=1.000,afade=t=out:st=3.500:d=0.500,adelay=2000:all=1,asetpts=N/SR/TB,apad,atrim=duration=10.000`;
     expect(intro.startsWith(`${head},volume='`)).toBe(true);
     // Without ducking the same branch ends at the clip trim.
     expect(branch("[music0a]")).not.toBe(`${head}[music0a]`);
@@ -95,7 +96,7 @@ describe("music block audio filter", () => {
 
   test("a null-end bed runs to the clip end and ducks in clip time after adelay", () => {
     const bed = branch("[music1a]");
-    expect(bed.startsWith("[2:a]atrim=start=0.000:duration=4.000,asetpts=PTS-STARTPTS,volume=0.200,adelay=6000:all=1,asetpts=N/SR/TB,apad,atrim=duration=10.000,volume='")).toBe(true);
+    expect(bed.startsWith(`[2:a]${MIXED_AUDIO_FILTER},atrim=start=0.000:duration=4.000,asetpts=PTS-STARTPTS,volume=0.200,adelay=6000:all=1,asetpts=N/SR/TB,apad,atrim=duration=10.000,volume='`)).toBe(true);
     expect(bed.endsWith("':eval=frame[music1a]")).toBe(true);
     // Ducking is the last stage: after the delay, pad and clip trim.
     expect(bed.indexOf("adelay=")).toBeLessThan(bed.indexOf("apad"));

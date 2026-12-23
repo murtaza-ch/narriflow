@@ -38,7 +38,7 @@ beforeAll(async () => {
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-ac", "2", "-c:a", "aac", media("original")]);
   await ffmpeg(["-f", "lavfi", "-i", "gradients=s=800x600:c0=0x5f0f40:c1=0xfb8b24:nb_colors=2:seed=3", "-frames:v", "1", media("still")]);
   await ffmpeg(["-f", "lavfi", "-i", "color=c=0x2563EB@0.9:s=600x200,format=rgba", "-frames:v", "1", media("logo")]);
-  await ffmpeg(["-f", "lavfi", "-i", "sine=frequency=110:sample_rate=44100:duration=3", "-c:a", "libmp3lame", media("music")]);
+  await ffmpeg(["-f", "lavfi", "-i", "aevalsrc='0.125*sin(2*PI*110*t)|0.125*sin(2*PI*165*t)':s=44100:d=3", "-c:a", "libmp3lame", media("music")]);
   await ffmpeg(["-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*900*t)*exp(-8*t)':s=44100:d=0.8", media("effect")]);
 }, 60_000);
 afterAll(() => rm(root, { recursive: true, force: true }));
@@ -133,8 +133,8 @@ function timelineItems(xml: string): { path: string; start: number; frames: numb
   });
 }
 
-/** The left channel. The mono effect makes the video mono, and the package plays that from both sides. */
-const samples = async (path: string) => { const pcm = await ffmpeg(["-i", path, "-af", "pan=mono|c0=c0", "-ar", "48000", "-f", "s16le", "-"]); return new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength)); };
+/** One side of the sound: 0 is left, 1 is right. */
+const samples = async (path: string, side: 0 | 1) => { const pcm = await ffmpeg(["-i", path, "-af", `pan=mono|c0=c${side}`, "-ar", "48000", "-f", "s16le", "-"]); return new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength)); };
 const rms = (length: number, at: (index: number) => number) => { let sum = 0; for (let index = 0; index < length; index++) sum += at(index) ** 2; return Math.sqrt(sum / length); };
 
 test("the package's layers put back together are the exported video", async () => {
@@ -155,11 +155,13 @@ test("the package's layers put back together are the exported video", async () =
   expect(Math.min(...frames)).toBeGreaterThan(41);
   expect(frames.reduce((sum, value) => sum + value, 0) / frames.length).toBeGreaterThan(45);
 
-  const [mix, ...stems] = await Promise.all([samples(video), ...["dialogue", "music", "sfx"].map((stem) => samples(join(folder, `media/${stem}.wav`)))]);
-  const length = Math.min(mix!.length, ...stems.map((stem) => stem.length));
-  const sum = (index: number) => stems.reduce((total, stem) => total + stem[index]!, 0);
-  expect(length).toBeGreaterThan(EDITED * 48_000 - 2_000);
-  expect(rms(length, (index) => sum(index) - mix![index]!) / rms(length, (index) => mix![index]!)).toBeLessThan(0.06);
+  for (const side of [0, 1] as const) {
+    const [mix, ...stems] = await Promise.all([samples(video, side), ...["dialogue", "music", "sfx"].map((stem) => samples(join(folder, `media/${stem}.wav`), side))]);
+    const length = Math.min(mix!.length, ...stems.map((stem) => stem.length));
+    const sum = (index: number) => stems.reduce((total, stem) => total + stem[index]!, 0);
+    expect(length).toBeGreaterThan(EDITED * 48_000 - 2_000);
+    expect(rms(length, (index) => sum(index) - mix![index]!) / rms(length, (index) => mix![index]!)).toBeLessThan(0.06);
+  }
 }, 90_000);
 
 test("a clip without layers has the video's own frames as its picture", async () => {

@@ -301,6 +301,21 @@ export type BoundCompositionAudioRenderRequest = ReturnType<
 	typeof bindCompositionPlanAudioInputs
 >;
 
+/** What every sound made of more than one input is delivered in. */
+export const MIXED_AUDIO = { sampleRate: 48_000, channels: 2 } as const;
+
+/**
+ * Puts one input of a mix or a join in `MIXED_AUDIO`. Left alone, FFmpeg
+ * settles one format for all inputs, and a single mono file (a voice, a sound
+ * effect, a censor beep) can turn the whole clip mono.
+ *
+ * A mono sound plays at its full level from both sides, as in the Studio and in
+ * every player; FFmpeg's own mono-to-stereo step makes it 3 dB quieter. Mono's
+ * one channel is `FC`, and `pan` skips the channels an input does not have, so
+ * a stereo sound passes through untouched. Surround is mixed down first.
+ */
+export const MIXED_AUDIO_FILTER = `aformat=sample_rates=${MIXED_AUDIO.sampleRate}:channel_layouts=stereo|mono,pan=stereo|FL=FL+FC|FR=FR+FC`;
+
 export function compileCompositionPlanSceneAudio(input: {
 	plan: ClipCompositionPlan;
 	targetId: string;
@@ -365,7 +380,7 @@ export function compileCompositionPlanSceneAudio(input: {
 					: sourceLabels[sourceIndex]!;
 			sourceIndex += 1;
 			parts.push(
-				`${source}atrim=start=${scene.sourceRange!.startSec.toFixed(3)}:end=${scene.sourceRange!.endSec.toFixed(3)},asetpts=PTS-STARTPTS${sourceGain ? `,${sourceGain}` : ""},apad,atrim=duration=${duration.toFixed(3)}${output}`,
+				`${source}${MIXED_AUDIO_FILTER},atrim=start=${scene.sourceRange!.startSec.toFixed(3)}:end=${scene.sourceRange!.endSec.toFixed(3)},asetpts=PTS-STARTPTS${sourceGain ? `,${sourceGain}` : ""},apad,atrim=duration=${duration.toFixed(3)}${output}`,
 			);
 			return;
 		}
@@ -375,7 +390,7 @@ export function compileCompositionPlanSceneAudio(input: {
 			);
 			if (asset?.hasAudio) {
 				parts.push(
-					`[${asset.inputIndex}:a]atrim=start=${inserted.content.sourceStartSec.toFixed(3)}:end=${inserted.content.sourceEndSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${(inserted.content.volume / 100).toFixed(3)},apad,atrim=duration=${duration.toFixed(3)}${output}`,
+					`[${asset.inputIndex}:a]${MIXED_AUDIO_FILTER},atrim=start=${inserted.content.sourceStartSec.toFixed(3)}:end=${inserted.content.sourceEndSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${(inserted.content.volume / 100).toFixed(3)},apad,atrim=duration=${duration.toFixed(3)}${output}`,
 				);
 				return;
 			}
@@ -2750,6 +2765,7 @@ function buildCensorBeepAudioFilter(params: {
 			? `anullsrc=channel_layout=mono:sample_rate=48000:d=${params.censor.startSec.toFixed(6)}[${prefix}_silence];${tone}${toneLabel};[${prefix}_silence]${toneLabel}concat=n=2:v=0:a=1${delayedLabel}`
 			: `${tone}${delayedLabel}`;
 	return `${delayed};${delayedLabel}${[
+		MIXED_AUDIO_FILTER,
 		"apad",
 		`atrim=duration=${Math.max(0.1, params.clipDurationSec).toFixed(3)}`,
 		"asetpts=PTS-STARTPTS",
@@ -2791,6 +2807,19 @@ function buildMusicUserFadeSuffix(
 }
 
 /**
+ * Moves a mix branch to its start on the clip. `adelay` can be asked for sound
+ * before its own input has any (always possible in a graph with several inputs),
+ * and also after a non-zero in-point; it then emits its silence without
+ * timestamps, and the clip-length `atrim` behind it drops that silence, so the
+ * sound plays at the start of the clip. Re-clocking by sample count gives every
+ * frame its time.
+ */
+function placeAt(startSec: number): string {
+	const delayMs = Math.max(0, Math.round(startSec * 1000));
+	return delayMs > 0 ? `,adelay=${delayMs}:all=1,asetpts=N/SR/TB` : "";
+}
+
+/**
  * One-shot SFX branch (vizard-parity.md "Music/SFX library" —
  * `studioSfxPlacementSchema`): `adelay` pads the branch with silence so
  * playback starts at `startSec` (EDITED-timeline seconds, same convention
@@ -2824,19 +2853,15 @@ function buildSfxAudioFilter(params: {
 	label: string;
 }): string {
 	const duration = Math.max(0.1, params.clipDurationSec);
-	const delayMs = Math.max(
-		0,
-		Math.round(params.sfx.activeRange.startSec * 1000),
-	);
-	return `[${params.sfxInputIndex}:a]adelay=${delayMs}:all=1,volume=${params.sfx.gain.toFixed(3)},atrim=duration=${params.sfx.activeRange.endSec.toFixed(3)},apad,atrim=duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS${params.label}`;
+	return `[${params.sfxInputIndex}:a]${MIXED_AUDIO_FILTER}${placeAt(params.sfx.activeRange.startSec)},volume=${params.sfx.gain.toFixed(3)},atrim=duration=${params.sfx.activeRange.endSec.toFixed(3)},apad,atrim=duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS${params.label}`;
 }
 
 /**
  * One Music Block branch. The input is `-stream_loop -1`'d, so the track
  * repeats forever and the block cuts exactly its own length out of it:
  *
- *   atrim(in-point, block length) -> reset clock -> gain -> block-relative
- *   user fades -> adelay (to the block's start on the clip) + re-clock ->
+ *   mix format -> atrim(in-point, block length) -> reset clock -> gain ->
+ *   block-relative user fades -> adelay (to the block's start on the clip) + re-clock ->
  *   apad -> atrim(clip length) -> ducking
  *
  * The user fades come BEFORE `adelay`, where the branch still starts at 0,
@@ -2856,15 +2881,7 @@ function buildMusicAudioFilter(params: {
 }): string {
 	const { music } = params;
 	const blockDurationSec = music.activeRange.endSec - music.activeRange.startSec;
-	const delayMs = Math.max(0, Math.round(music.activeRange.startSec * 1000));
-	// `adelay` emits its first frames without timestamps after a non-zero
-	// in-point (measured on ffmpeg 7.1: `atrim=start=1.5` -> `adelay` yields
-	// NOPTS frames, and the clip-length `atrim` then drops the delay and cuts
-	// the branch short). Re-clocking by sample count fixes the branch's clock,
-	// which is also what the ducking expression's `t` reads.
-	const delay =
-		delayMs > 0 ? `,adelay=${delayMs}:all=1,asetpts=N/SR/TB` : "";
-	return `[${params.musicInputIndex}:a]atrim=start=${music.sourceStartSec.toFixed(3)}:duration=${blockDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${music.gain.toFixed(3)}${buildMusicUserFadeSuffix(music)}${delay},apad,atrim=duration=${params.clipDurationSec.toFixed(3)}${buildMusicDuckingSuffix(music)}${params.label}`;
+	return `[${params.musicInputIndex}:a]${MIXED_AUDIO_FILTER},atrim=start=${music.sourceStartSec.toFixed(3)}:duration=${blockDurationSec.toFixed(3)},asetpts=PTS-STARTPTS,volume=${music.gain.toFixed(3)}${buildMusicUserFadeSuffix(music)}${placeAt(music.activeRange.startSec)},apad,atrim=duration=${params.clipDurationSec.toFixed(3)}${buildMusicDuckingSuffix(music)}${params.label}`;
 }
 
 /**
@@ -2924,10 +2941,8 @@ function mixPeakLimiterFilter(ceiling: number): string {
  * assuming it (see that function's doc comment for the truncation bug this
  * fixes).
  *
- * Byte-identical to the pre-SFX/pre-ducking dialogue+music filter whenever
- * `sfx` is empty and `music.duckingWindows` is unset — both new suffixes
- * collapse to `""` in that case, and a single dialogue+music branch pair
- * takes the same 2-input `amix` path as before.
+ * Every branch starts in one format (`MIXED_AUDIO_FILTER`), so the mix is
+ * 48 kHz stereo whatever files are in it.
  *
  * SFX placements whose `startSec` has drifted at/past `clipDurationSec`
  * (shouldn't happen — callers are expected to filter these out earlier so
@@ -2982,8 +2997,8 @@ export function buildAudioMixFilter(params: {
 		const label = "[maina]";
 		branchFilters.push(
 			dialogueGainFilter
-				? `${dialogueInputRef}atrim=duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS,${dialogueGainFilter}${label}`
-				: `${dialogueInputRef}atrim=duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS${label}`,
+				? `${dialogueInputRef}${MIXED_AUDIO_FILTER},atrim=duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS,${dialogueGainFilter}${label}`
+				: `${dialogueInputRef}${MIXED_AUDIO_FILTER},atrim=duration=${duration.toFixed(3)},asetpts=PTS-STARTPTS${label}`,
 		);
 		branchLabels.push(label);
 	}
@@ -3072,12 +3087,8 @@ function assertBoundAudioMatchesPlan(
 
 /** The label every builder reads a dub's dialogue from. */
 const DUB_AUDIO_LABEL = "[composition_dub_audio]";
-/** Format a dub's dialogue leaves its filter in, whatever its file holds: the
- *  delivery format of every other dialogue-and-music mix, so music mixed with
- *  a 24 kHz mono narration is not narrowed to it. */
-export const DUB_OUTPUT_AUDIO = { sampleRate: 48_000, channels: 2 } as const;
-
-/** A dub's narration is on the edited timeline before inserted scenes, so it is
+/** A dub's dialogue leaves its filter in `MIXED_AUDIO`, whatever its file holds.
+ *  The narration is on the edited timeline before inserted scenes, so it is
  *  cut to that length (MP3 padding past it never reaches the output) and padded
  *  if the encoder left it short. The result stays the one label the source's
  *  cut-and-concat audio would otherwise provide. */
@@ -3100,7 +3111,7 @@ function dubDialogueFilter(params: {
 			)
 		: params.plan.editedDurationSec;
 	if (!(durationSec > 0)) throw new Error("invalid_clip_composition_dub_audio");
-	return `[${params.inputIndex}:a]aresample=${DUB_OUTPUT_AUDIO.sampleRate},aformat=channel_layouts=stereo,apad,atrim=duration=${durationSec.toFixed(3)},asetpts=PTS-STARTPTS${DUB_AUDIO_LABEL}`;
+	return `[${params.inputIndex}:a]aresample=${MIXED_AUDIO.sampleRate},aformat=channel_layouts=stereo,apad,atrim=duration=${durationSec.toFixed(3)},asetpts=PTS-STARTPTS${DUB_AUDIO_LABEL}`;
 }
 
 /** A dub's dialogue is not the source's: its gain and mute never apply. */

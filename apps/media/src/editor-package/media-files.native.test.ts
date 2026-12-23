@@ -37,7 +37,7 @@ test("a sound louder than full scale keeps its peaks", async () => {
   const path = join(root, "loud.wav"), outputPath = join(root, "sfx.wav");
   await ffmpeg(["-f", "lavfi", "-i", "aevalsrc='0.9*sin(2*PI*440*t)|0.9*sin(2*PI*440*t)':s=48000:d=2", path]);
   const { audio } = cutClipVideo({ source: "", subtitles: "", text: "" }).video;
-  await ffmpeg(stemArgs({ audio: { ...audio, soundEffects: [{ ...audio.soundEffects[0]!, gain: 2, path }] }, stem: "soundEffects", channels: 2, clipDurationSec: 6, durationSec: 6, outputPath }).slice(1));
+  await ffmpeg(stemArgs({ audio: { ...audio, soundEffects: [{ ...audio.soundEffects[0]!, gain: 2, path }] }, stem: "soundEffects", clipDurationSec: 6, durationSec: 6, outputPath }).slice(1));
   const bytes = await ffmpeg(["-i", outputPath, "-f", "f32le", "-"]);
   const samples = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   expect(samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0)).toBeCloseTo(1.8, 1);
