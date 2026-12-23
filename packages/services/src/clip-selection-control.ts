@@ -463,9 +463,11 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       if (allowance.kind === "too_late") return outOfTime(allowance.limit, now());
       let settlement: ClipSelectionWindowSettlement;
       try {
+        // A first call that failed usually ran out of time on a slow default tier, and a retry there runs out too.
+        // On 2026-12-22 that lost 8 of 10 editors; priority answered the same requests in 23 to 31 s.
         const ask = async (request: PreparedWindowCall["request"], abortMs: number) => {
           const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(abortMs)]);
-          const answer = await ports.provider.generate({ ...request, operationDeadlineAt: started.operationDeadlineAt, signal });
+          const answer = await ports.provider.generate({ ...request, ...(started.attempt > 1 ? { serviceTier: "priority" as const } : {}), operationDeadlineAt: started.operationDeadlineAt, signal });
           try { ports.observeProvider?.({ windowId: reference.subject.id, role, providerRequestId: answer.providerRequestId, rateLimitHeaders: answer.rateLimitHeaders }); } catch { /* Diagnostics cannot change a valid result. */ }
           return answer;
         };

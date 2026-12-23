@@ -14,7 +14,7 @@ export function createSelectionMemoryControl(fixture: SelectionMemoryMetadata, s
     async admit(reference: ExecutionDispatchReference, invocation: { owner: string }) { const metadata = fixture.windows.find(window => window.reference.dispatchId === reference.dispatchId)!.metadata;
       return { kind: "acquired", attempt: { reference, token: crypto.randomUUID(), owner: invocation.owner }, input: metadata.input, windowIndex: metadata.windowIndex,
         operationDeadlineAt: new Date(Date.now() + 600000), leaseExpiresAt: new Date(Date.now() + 120000), dispatchIds: [] }; },
-    async start() { const now = new Date(); return { kind: "started", now, leaseExpiresAt: new Date(now.getTime() + 120000), operationDeadlineAt: new Date(now.getTime() + 600000) }; },
+    async start() { const now = new Date(); return { kind: "started", attempt: 1, now, leaseExpiresAt: new Date(now.getTime() + 120000), operationDeadlineAt: new Date(now.getTime() + 600000) }; },
     async planResultWrite(attempt: ClipSelectionWindowAttempt, sha256: string) { return { storageKey: clipSelectionWindowResultKey(attempt, sha256, crypto.randomUUID()) }; },
     async complete() { return { kind: "completed", dispatchIds: [] }; },
     async retry() { return { kind: "failed", dispatchIds: [] }; }, async rejectInput() { return { kind: "failed", dispatchIds: [] }; },

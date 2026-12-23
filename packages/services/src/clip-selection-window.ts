@@ -31,7 +31,9 @@ export type ClipSelectionWindowAdmission =
   | { kind: "wait"; dueAt: Date; dispatchIds: string[] }
   | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
 export type ClipSelectionWindowSettlement = { kind: "completed" | "retried" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
-export type ClipSelectionWindowStart = { kind: "started" | "already_started"; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date }
+/** `attempt` counts paid calls for this row, this one included. */
+export type ClipSelectionWindowStart = { kind: "started"; attempt: number; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date }
+  | { kind: "already_started"; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date }
   /** Nothing was written, so the attempt is not charged. */
   | Extract<ClipSelectionStartBudget, { kind: "insufficient_time" }> | { kind: "superseded" };
 
@@ -450,7 +452,7 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
         if (budget.kind === "insufficient_time") return budget;
         await tx.executionAttempt.update({ where: { attemptToken: attempt.token }, data: { status: "running", processStartedAt: activeNow } });
         await tx.clipSelectionWindow.update({ where: { id: state.row.id }, data: { attemptCount: { increment: 1 } } });
-        return { kind: "started", ...times };
+        return { kind: "started", attempt: state.row.attemptCount + 1, ...times };
       });
     },
     async rejectInput(reference: ExecutionDispatchReference): Promise<ClipSelectionWindowSettlement> {

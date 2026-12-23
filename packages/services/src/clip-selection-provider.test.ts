@@ -21,6 +21,15 @@ test("a user prompt sent once is kept out of the provider cache", async () => {
   expect(body.input).toEqual([{ role: "system", content: "system" }, { role: "user", content: "user" }]);
 });
 
+test("a call names a service tier only when it is asked for one", async () => {
+  let body: Record<string, unknown> = {};
+  const provider = createClipSelectionProvider({ ...config, fetch: async (_url, init) => { body = JSON.parse(String(init?.body)); return Response.json(answer()); } });
+  await provider.generate(request({ serviceTier: "priority" }));
+  expect(body.service_tier).toBe("priority");
+  await provider.generate(request());
+  expect(body).not.toHaveProperty("service_tier");
+});
+
 test("selection retains the Responses structured-output contract in one bounded request", async () => {
   let requests = 0;
   const provider = createClipSelectionProvider({ ...config, fetch: async (url, init) => {
