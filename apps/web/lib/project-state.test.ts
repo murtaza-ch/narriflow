@@ -5,6 +5,7 @@ import {
   ingestRecoveryAction,
   ingestRecoveryLabel,
   latestIngestEvent,
+  followRenderRun,
   liveEventWins,
   mergeIngestWithLiveEvent,
   mergePipelineStepsWithLiveEvents,
@@ -279,6 +280,19 @@ describe("live/snapshot merge by sequence", () => {
       errorCode: null,
     });
     expect(liveEventWins(queued, { lastSeq: 11, workflowRunId: null })).toBe(true);
+  });
+
+  test("an export rendering beside the clips never moves the Project's percent", () => {
+    const run = { workflowRunId: FIRST_RUN_ID, stage: "clip_rendering", status: "running" };
+    const own = running(FIRST_RUN_ID, 12, 40), other = running(SECOND_RUN_ID, 13, 90), rest = { stt: workflowEvent(FIRST_RUN_ID, 3) };
+    const latest = { ...rest, clip_rendering: other };
+    expect(followRenderRun(latest, [own, other], run)).toEqual({ ...rest, clip_rendering: own });
+    // Its own event is not on the page yet: the snapshot's percent stands.
+    expect(followRenderRun(latest, [other], run)).toEqual(rest);
+    // That run ended, or the snapshot's run already had: the next render run takes over.
+    expect(followRenderRun(latest, [{ ...own, status: "completed" }, other], run)).toBe(latest);
+    expect(followRenderRun(latest, [own, other], { ...run, status: "failed" })).toBe(latest);
+    expect(followRenderRun(latest, [own, other], null)).toBe(latest);
   });
 
   test("a stale snapshot yields to every newer event, and duplicates change nothing", () => {

@@ -672,8 +672,7 @@ export class WorkflowRunLifecycle {
     if (!deferred.length) return;
     // All members accepted before this first drain froze belong to this one
     // successor. Never follow arbitrary current cache ownership or a run graph.
-    const drain = await tx.workflowRun.findFirst({ where: { projectId: parent.projectId, stage: "clip_rendering", deploymentEpoch: admission.epoch,
-      idempotencyKey: `drain-${parent.id}`, status: { in: ["queued", "running", "waiting"] } } });
+    const drain = await this.liveRenderSuccessor(tx, parent.projectId, parent.id, admission.epoch);
     if (!drain) return;
     const pending = await tx.clipRender.findMany({ where: { id: { in: deferred }, clip: { projectId: parent.projectId }, status: { in: ["pending", "rendering"] },
       OR: [{ workflowRunId: null }, { workflowRunId: drain.id }] }, select: { id: true, workflowRunId: true } });
@@ -701,8 +700,17 @@ export class WorkflowRunLifecycle {
     const parent = parentId ? await tx.workflowRun.findFirst({ where: { id: parentId, projectId, stage: "clip_rendering", deploymentEpoch: epoch } }) : null;
     if (!parent) return null;
     if (["queued", "running", "waiting"].includes(parent.status)) return parent;
-    return tx.workflowRun.findFirst({ where: { projectId, stage: "clip_rendering", deploymentEpoch: epoch,
-      idempotencyKey: `drain-${parent.id}`, status: { in: ["queued", "running", "waiting"] } } });
+    return this.liveRenderSuccessor(tx, projectId, parent.id, epoch);
+  }
+
+  /** The run that renders what a settled run left behind: its own drain, or the unfrozen run
+   * its settlement found instead (`admitLateRenderFollowUp`), which adopts every unassigned render. */
+  private async liveRenderSuccessor(tx: TransactionClient, projectId: string, parentId: string, epoch: number): Promise<WorkflowRun | null> {
+    const drain = await tx.workflowRun.findFirst({ where: { projectId, stage: "clip_rendering", deploymentEpoch: epoch,
+      idempotencyKey: `drain-${parentId}`, status: { in: ["queued", "running", "waiting"] } } });
+    if (drain) return drain;
+    const joinable = await this.joinableRenderRun(tx, projectId);
+    return joinable?.deploymentEpoch === epoch ? joinable : null;
   }
 
   /** The live render run that new export work joins: one that has not frozen its
@@ -748,8 +756,8 @@ export class WorkflowRunLifecycle {
     }
     const epoch = await tx.executionEpoch.findUniqueOrThrow({ where: { id: 1 } });
     if (exported.retryCount === 0 && exported.createdAt < epoch.changedAt) throw new Error("render_admission_epoch_superseded");
-    // Only the recorded retry parent, or its exact durable drain successor,
-    // proves that this retry handoff survived. Another active run is unrelated.
+    // Only the recorded retry parent, or the run that renders what it left behind,
+    // proves that this retry handoff survived. Another frozen run is unrelated.
     let run: WorkflowRun | null;
     if (exported.retryCount !== 0) {
       run = await this.liveRenderParentOrDrain(tx, exported.projectId, exported.workflowRunId, admission.epoch);

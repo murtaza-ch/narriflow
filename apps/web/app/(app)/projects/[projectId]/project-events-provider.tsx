@@ -28,7 +28,7 @@ import {
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { useDocumentVisible } from "@/lib/use-document-visible";
-import { PROJECT_EVENT_ROW_LIMIT } from "@/lib/project-state";
+import { followRenderRun, PROJECT_EVENT_ROW_LIMIT } from "@/lib/project-state";
 import {
   displayFinished,
   displayJourney,
@@ -261,8 +261,12 @@ function ProjectEventsState({
   // live event the refetch has not caught up with is kept.
   const historyRecords = useMemo(() => foldRunEvents({}, initialEvents), [initialEvents]);
   const records = useMemo(() => mergeRunRecords(historyRecords, live.records), [historyRecords, live.records]);
-  const latestByStage = useMemo(() => latestStageMap(initialEvents, live.latest), [initialEvents, live.latest]);
   const events = useMemo(() => activityRows(initialEvents, live.rows), [initialEvents, live.rows]);
+  const activeRun = snapshot.activeRun;
+  const latestByStage = useMemo(
+    () => followRenderRun(latestStageMap(initialEvents, live.latest), events, activeRun),
+    [initialEvents, live.latest, events, activeRun],
+  );
 
   const onEvent = useCallback(
     (event: WorkflowStageUpdatedEvent) => {
@@ -347,7 +351,6 @@ function ProjectEventsState({
   }, [working, visible, streamOpen, streamDown, runtime, scope, projectId]);
 
   const lastSeq = snapshot.lastSeq;
-  const activeRun = snapshot.activeRun;
   const projectCreatedAt = snapshot.project?.createdAt ?? null;
   const ingestJobId = snapshot.ingestJob?.id ?? null;
   const ingestJobCreatedAt = snapshot.ingestJob?.createdAt ?? null;

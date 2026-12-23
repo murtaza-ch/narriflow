@@ -317,6 +317,26 @@ export function liveEventWins(
   return !TERMINAL_STAGE_STATUSES.has(live.status);
 }
 
+/**
+ * The stage events a page follows while the snapshot's render run is live. Exports render in runs
+ * of their own beside it, and their percent is not the Project's. So that run's newest event stands
+ * for the stage until it ends; the next render run may take over then.
+ */
+export function followRenderRun(
+  latestByStage: Record<string, WorkflowStageUpdatedEvent>,
+  events: readonly WorkflowStageUpdatedEvent[],
+  activeRun: { workflowRunId: string; stage: string; status: string } | null,
+): Record<string, WorkflowStageUpdatedEvent> {
+  const newest = latestByStage.clip_rendering;
+  if (!newest || activeRun?.stage !== "clip_rendering" || TERMINAL_STAGE_STATUSES.has(activeRun.status) || newest.workflowRunId === activeRun.workflowRunId) {
+    return latestByStage;
+  }
+  const own = events.filter((event) => event.stage === "clip_rendering" && event.workflowRunId === activeRun.workflowRunId).at(-1);
+  if (own && TERMINAL_STAGE_STATUSES.has(own.status)) return latestByStage;
+  const { clip_rendering: _other, ...rest } = latestByStage;
+  return own ? { ...rest, clip_rendering: own } : rest;
+}
+
 export function mergeStageWithLiveEvent(
   server: ProcessingStageInput,
   live: WorkflowStageUpdatedEvent | undefined,

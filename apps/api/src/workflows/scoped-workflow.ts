@@ -66,7 +66,10 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
       } catch (cause) {
         // A platform error before the observed deadline is not an expiry. The platform's own timeout can fire a
         // moment before this clock reaches it, so the last seconds count as one: a command reads its deadline again.
-        if (Date.now() < until - WAIT_TIMEOUT_SKEW_MS) throw cause;
+        const early = until - Date.now();
+        if (early > WAIT_TIMEOUT_SKEW_MS) throw cause;
+        // Sleep to the deadline first, so repeated failures cannot spend the command budget.
+        if (early > 0) await step.sleep(`late-${index}`, early);
         wake = { type: "deadline", until: directive.until, deliveryId: directive.deliveryId, ...(directive.deadline ? { deadline: directive.deadline } : {}) };
         continue;
       }

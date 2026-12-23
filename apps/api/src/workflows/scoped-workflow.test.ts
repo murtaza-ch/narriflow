@@ -79,6 +79,7 @@ test("a wake interrupts a command that is waiting for a busy delivery", async ()
 });
 
 test("a wait that times out a moment early runs the command again; an error long before the deadline still fails", async () => {
+  const slept: number[] = [];
   const run = async (waitMs: number) => {
     const commands: string[] = [];
     class Probe extends ScopedDomainWorkflow {
@@ -90,12 +91,16 @@ test("a wait that times out a moment early runs the command again; an error long
         } } })(input, this.env);
       }
     }
-    const step = { do: (_name: string, _options: unknown, work: () => unknown) => work(), waitForEvent: async () => { throw new Error("WorkflowTimeoutError: Execution timed out after 14920ms"); } };
+    const step = { do: (_name: string, _options: unknown, work: () => unknown) => work(), waitForEvent: async () => { throw new Error("WorkflowTimeoutError: Execution timed out after 14920ms"); },
+      sleep: async (_name: string, ms: number) => { slept.push(ms); } };
     const workflow = new (Probe as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, {});
     await workflow.run({ instanceId: (await executionDispatchIdentity(reference)).instanceId, payload: reference }, step);
     return commands;
   };
   expect(await run(1_000)).toEqual(["start", "deadline"]);
+  // It sleeps out the rest of the wait first, so repeated failures cannot spend the command budget.
+  expect(slept).toHaveLength(1);
+  expect(slept[0]).toBeGreaterThan(500);
   await expect(run(60_000)).rejects.toThrow("WorkflowTimeoutError");
 });
 
