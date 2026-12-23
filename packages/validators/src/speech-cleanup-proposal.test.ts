@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { buildClipCutPlan, normalizeDeletedRanges, type ClipWindow, type SourceRange } from "./edit-ranges";
+import { buildClipCutPlan, buildEditedTimeMap, normalizeDeletedRanges, sourceWordToEdited, type ClipWindow, type SourceRange } from "./edit-ranges";
 import type { AiCleanupItem, SpeechCleanupSettings } from "./speech-cleanup";
 import { subtractRanges } from "./speech-cleanup-pauses";
 import { buildSpeechCleanupProposal, finalizeSpeechCleanup, type SpeechCleanupInput } from "./speech-cleanup-proposal";
@@ -390,5 +390,18 @@ describe("a repeat or stutter needs its copy (review R1)", () => {
     const proposal = buildSpeechCleanupProposal(input({ utterances: speech, pauseRanges: null, settings: { ...rule, pauses: "off" }, existingDeleted: [{ startSec: 3.85, endSec: 3.95 }] }));
     expect(proposal.items.filter((i) => i.category === "stutter")).toEqual([]);
     expect(proposal.cuts.some((c) => c.startSec < 3.8 && c.endSec > 3.7)).toBe(false);
+  });
+});
+
+describe("Japanese punctuation tokens beside a cut filler", () => {
+  // Clip 27cc's transcript: "ロミと、まあ、そう" with each "、" a single-instant token.
+  const words = [utterance(0, 0, [["と", 3.3, 3.6], ["、", 3.6, 3.6], ["ま", 3.98, 4.04], ["あ", 4.04, 4.1], ["、", 4.1, 4.1], ["そ", 4.14, 4.3], ["う", 4.3, 4.5]])];
+  const ai: AiCleanupItem[] = [{ id: "ai:2-3", kind: "hesitation", fromWordId: 2, toWordId: 3, startSec: 3.98, endSec: 4.1, text: "まあ" }];
+
+  test("the caption keeps one comma, not two", () => {
+    const proposal = buildSpeechCleanupProposal(input({ utterances: words, languageCode: "ja", aiItems: ai, settings: { mode: "ai", pauses: "off", fillers: "balanced", badTakes: false } }));
+    const map = buildEditedTimeMap(proposal.cuts, window);
+    const caption = words[0]!.words.filter((w) => sourceWordToEdited(map, w) !== null).map((w) => w.word).join("");
+    expect(caption).toBe("と、そう");
   });
 });

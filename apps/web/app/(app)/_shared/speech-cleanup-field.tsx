@@ -112,7 +112,7 @@ export function SpeechCleanupField({ value, onChange, disabled = false, aiUnavai
 function SettingsPopover({ value, onChange, disabled, portalled }: { value: AiSpeechCleanupSettings | RuleSpeechCleanupSettings; onChange: (value: SpeechCleanupSettings) => void; disabled: boolean; portalled: boolean }) {
   const content = (
     <Popover.Positioner>
-      <Popover.Content w="min(340px, calc(100vw - 32px))" p="4">
+      <Popover.Content w="min(340px, calc(100vw - 32px))" maxH="var(--available-height)" overflowY="auto" p="4">
         <Popover.Arrow />
         <Stack gap="4">
           <Text fontSize="13px" fontWeight="500">
@@ -124,7 +124,7 @@ function SettingsPopover({ value, onChange, disabled, portalled }: { value: AiSp
     </Popover.Positioner>
   );
   return (
-    <Popover.Root positioning={{ placement: "bottom-end", strategy: portalled ? "absolute" : "fixed" }} lazyMount unmountOnExit>
+    <Popover.Root positioning={{ placement: "bottom-end", strategy: portalled ? "absolute" : "fixed", fitViewport: true }} lazyMount unmountOnExit>
       <Popover.Trigger asChild>
         <Button type="button" variant="ghost" size="xs" flexShrink={0} disabled={disabled} aria-label="Adjust speech cleanup">
           <SlidersHorizontal size={14} aria-hidden="true" />
