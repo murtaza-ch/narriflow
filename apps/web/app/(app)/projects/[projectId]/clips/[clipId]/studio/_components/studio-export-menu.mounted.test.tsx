@@ -135,6 +135,7 @@ async function openMenu(document: EditorDocument) {
   const fourK = () => choices().find((choice) => choice.textContent === "4K")!;
   return {
     fourK,
+    text: () => win.document.body.textContent,
     choose4k: () => act(async () => (fourK() as unknown as HTMLElement).click()),
     close: async () => {
       await act(async () => {
@@ -160,6 +161,15 @@ describe("4K in the export menu", () => {
   test("an inserted scene that takes the clip over the limit turns 4K off", async () => {
     const menu = await openMenu(documentPlaying(MAX_4K_CLIP_SECONDS + 1));
     expect(menu.fourK().getAttribute("aria-disabled")).toBe("true");
+    await menu.close();
+  });
+
+  // The note also shows for a clip that is fitted into the tall frame, not cropped, so it must hold for both.
+  test("the note on tall formats does not say this clip is cropped", async () => {
+    const menu = await openMenu(documentPlaying(30));
+    expect(menu.text()).not.toContain("4K mostly sharpens");
+    await menu.choose4k();
+    expect(menu.text()).toContain("When a tall format crops this wide video, 4K mostly sharpens captions and graphics.");
     await menu.close();
   });
 });

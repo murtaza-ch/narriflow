@@ -412,7 +412,7 @@ export function StudioExportMenu() {
               />
               {resolution === "4k" && cropsTall ? (
                 <Text fontSize="12px" color="studio.fgSubtle" mt="2" lineHeight="1.5">
-                  Tall formats crop this wide video, so 4K mostly sharpens captions and graphics.
+                  When a tall format crops this wide video, 4K mostly sharpens captions and graphics.
                 </Text>
               ) : null}
               <Text fontSize="12px" color="studio.fgSubtle" mt="2.5" lineHeight="1.5">
