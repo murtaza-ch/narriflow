@@ -8,7 +8,7 @@ import {
   type ClipWindow,
   type TranscriptUtterance,
 } from "@narriflow/validators";
-import { auditionRange, auditionSegments, playedSeconds } from "./speech-cleanup-audition";
+import { auditionRange, auditionSchedule, auditionSegments, playedSeconds } from "./speech-cleanup-audition";
 import {
   analysisCredits,
   analysisFreshness,
@@ -294,6 +294,23 @@ describe("audition", () => {
   test("a kept island the render drops is not played", () => {
     const skip = [{ startSec: 2, endSec: 3 }, { startSec: 3.06, endSec: 4 }];
     expect(auditionSegments({ startSec: 1, endSec: 5 }, skip, WINDOW)).toEqual([{ startSec: 1, endSec: 2 }, { startSec: 4, endSec: 5 }]);
+  });
+
+  // A cut "Like," (live clip a140e490, 380.52–380.90) was still heard: a media element seek leaves the
+  // output device holding audio past the cut. Kept pieces are scheduled back to back on the audio clock.
+  test("kept pieces play back to back in media time, the cut never scheduled", () => {
+    const pieces = auditionSchedule([{ startSec: 379, endSec: 380.52 }, { startSec: 380.9, endSec: 382 }], 368.35, 10);
+    expect(pieces).toHaveLength(2);
+    expect(pieces[0]!.when).toBe(10);
+    expect(pieces[0]!.offset).toBeCloseTo(10.65, 9);
+    expect(pieces[0]!.duration).toBeCloseTo(1.52, 9);
+    expect(pieces[1]!.when).toBeCloseTo(11.52, 9);
+    expect(pieces[1]!.offset).toBeCloseTo(12.55, 9);
+    expect(pieces[1]!.duration).toBeCloseTo(1.1, 9);
+  });
+
+  test("a piece before the media starts is cropped to it", () => {
+    expect(auditionSchedule([{ startSec: 0, endSec: 1 }, { startSec: 2, endSec: 3 }], 1.5, 0)).toEqual([{ when: 0, offset: 0.5, duration: 1 }]);
   });
 });
 
