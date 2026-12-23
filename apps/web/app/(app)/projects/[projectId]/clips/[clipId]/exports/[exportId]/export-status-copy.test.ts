@@ -21,6 +21,6 @@ describe("an export in progress", () => {
 	test("names the step it is on", () => {
 		expect(detail("queued", 0)).toBe("Getting your clip ready to render.");
 		expect(detail("rendering", 45)).toBe("Rendering your saved version.");
-		expect(detail("rendering", 90)).toBe("Almost done. Saving the file.");
+		expect(detail("rendering", 90)).toBe("Almost done.");
 	});
 });

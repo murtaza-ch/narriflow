@@ -84,7 +84,7 @@ export function exportStatusCopy({ status, variants, progress }: Pick<ClipExport
 		case "rendering":
 			return {
 				label: "Rendering",
-				detail: progress >= ENCODED_PERCENT ? "Almost done. Saving the file." : "Rendering your saved version.",
+				detail: progress >= ENCODED_PERCENT ? "Almost done." : "Rendering your saved version.",
 			};
 		default:
 			return {

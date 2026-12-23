@@ -141,20 +141,25 @@ describe("cancelling an export", () => {
 });
 
 describe("queueing a failed export again", () => {
-  const retry = (db: ReturnType<typeof fakeDatabase>) => db.request(() => new WorkflowRunLifecycle({ prisma: db.client as never })
+  const retry = (db: Pick<ReturnType<typeof fakeDatabase>, "client" | "request">) => db.request(() => new WorkflowRunLifecycle({ prisma: db.client as never })
     .retryFailedClipExport({ projectId: PROJECT, exportId: EXPORT, expectedRetryCount: 0, variantIds: ["variant-0"] }));
-  const database = (active: object | null) => fakeDatabase({
+  const database = (active: object | null) => {
+    const assigned: unknown[] = [];
+    return { assigned, ...fakeDatabase({
     clipExport: { update: () => ({ retryCount: 1, clipId: CLIP }) },
+    clipRender: { updateMany: ({ data }: { data: { workflowRunId: string | null } }) => { if (data.workflowRunId) assigned.push(data.workflowRunId); return { count: 1 }; } },
     clipExportVariant: { findMany: () => [{ id: "variant-0", exportId: EXPORT, status: "failed" }] },
     workflowRun: { findFirst: () => active, findUniqueOrThrow: () => liveRun },
-  });
+    }) };
+  };
 
-  test("on a run that is already live tells open pages which export is queued", async () => {
+  test("gets a run of its own that starts at once, whatever else the Project renders", async () => {
     const db = database(liveRun);
     const { value, drained } = await retry(db);
     expect(value).toBe(true);
-    expect(db.events.map((event) => event.payload)).toEqual([expect.objectContaining({ workflowRunId: RUN, stage: "clip_rendering", status: "waiting", progress: 40,
-      changes: [{ kind: "export", id: EXPORT, clipId: CLIP, status: "pending" }] })]);
+    // `waiting` from the start: the live index keeps the one queued render run for the clips.
+    expect(db.events.map((event) => event.payload)).toEqual([expect.objectContaining({ stage: "clip_rendering", status: "waiting", progress: 0, changes: [{ kind: "project" }] })]);
+    expect(db.assigned).toEqual([db.events[0]!.payload.workflowRunId]);
     expect(drained).toHaveLength(1);
   });
 
@@ -178,21 +183,8 @@ describe("creating an export", () => {
     return db.events.map((event) => event.payload.changes);
   };
 
-  test("on a run that is already live tells open pages about the new export", async () => {
-    expect(await create(liveRun)).toEqual([[{ kind: "export", id: EXPORT, clipId: CLIP, status: "pending" }]]);
-  });
-
-  test("joins only a run that has not frozen its renders, so it never waits behind one that has", async () => {
-    const asked: unknown[] = [];
-    const db = fakeDatabase({
-      clipExport: { findFirst: () => ({ id: EXPORT, projectId: PROJECT, clipId: CLIP, retryCount: 0, createdAt: NOW, variants: [{ render: { id: "render-0", status: "pending", workflowRunId: null } }] }) },
-      executionEpoch: { findUniqueOrThrow: () => ({ epoch: 1, changedAt: new Date(0) }) },
-      workflowRun: { findFirst: ({ where }: { where: { OR?: unknown } }) => { asked.push(where.OR); return null; }, findUniqueOrThrow: () => liveRun, update: () => liveRun },
-    });
-    await db.request(() => (db.client as { $transaction(work: (tx: never) => Promise<void>): Promise<void> }).$transaction((tx) =>
-      new WorkflowRunLifecycle({ prisma: db.client as never }).handoffClipExportWithinTransaction(tx, EXPORT, SCOPE.workspaceId)));
-    expect(asked).toEqual([[{ status: { in: ["queued", "running"] } }, { status: "waiting", renderWorkSetFrozenAt: null }]]);
-    expect(db.statements.filter((sql) => sql.startsWith('INSERT INTO "WorkflowRun"'))).toHaveLength(1);
+  test("never joins a run it does not already belong to, so it never waits behind the clips", async () => {
+    expect(await create(liveRun)).toEqual([[{ kind: "project" }]]);
   });
 
   test("on a new run, or when its work already has a run, adds nothing", async () => {
@@ -201,15 +193,33 @@ describe("creating an export", () => {
   });
 });
 
-test("late renders join the run an export already queued, since a second queued run would break the live index", async () => {
-  const db = fakeDatabase({
-    clipRender: { findFirst: () => ({ id: "render-0" }) },
-    workflowRun: { findFirst: () => ({ ...liveRun, status: "queued" }), findUniqueOrThrow: () => ({ ...liveRun, status: "queued" }) },
-  });
-  const settle = new WorkflowRunLifecycle({ prisma: db.client as never }) as unknown as { admitLateRenderFollowUp(tx: unknown, attempt: { workflowRunId: string; projectId: string }): Promise<string | null> };
-  const { value } = await db.request(() => settle.admitLateRenderFollowUp(db.client, { workflowRunId: "00000000-0000-4000-8000-0000000000f2", projectId: PROJECT }));
-  expect(value).toBe(RUN);
-  expect(db.statements.filter((sql) => sql.startsWith('INSERT INTO "WorkflowRun"'))).toEqual([]);
+test("a settled run leaves late renders to the clips' live run, and drains them itself when there is none", async () => {
+  const settle = async (clipsRun: object | null) => {
+    const asked: unknown[] = [];
+    const db = fakeDatabase({
+      clipRender: { findFirst: () => ({ id: "render-0" }) },
+      workflowRun: { findFirst: ({ where }: { where: { NOT?: unknown } }) => { asked.push(where.NOT); return clipsRun; }, findUniqueOrThrow: () => liveRun },
+    });
+    const lifecycle = new WorkflowRunLifecycle({ prisma: db.client as never }) as unknown as { admitLateRenderFollowUp(tx: unknown, attempt: { workflowRunId: string; projectId: string }): Promise<string | null> };
+    const { value } = await db.request(() => lifecycle.admitLateRenderFollowUp(db.client, { workflowRunId: RUN, projectId: PROJECT }));
+    // Another export's run takes no late work, so it does not count.
+    expect(asked).toEqual([[{ idempotencyKey: { startsWith: "export:" } }, { idempotencyKey: { startsWith: "export-retry:" } }]]);
+    return { followUp: value, events: db.events.map((event) => event.payload.status) };
+  };
+  expect(await settle(liveRun)).toEqual({ followUp: null, events: [] });
+  expect(await settle(null)).toEqual({ followUp: expect.any(String), events: ["queued"] });
+});
+
+test("an export's run freezes only the renders it was admitted with; the clips' run adopts every unassigned one", async () => {
+  const adopted = async (idempotencyKey: string) => {
+    const db = fakeDatabase({ workflowRun: { findUniqueOrThrow: () => ({ idempotencyKey, renderWorkSetFrozenAt: null }) } });
+    const lifecycle = new WorkflowRunLifecycle({ prisma: db.client as never }) as unknown as { beginRenderWorkSetWithinTransaction(tx: unknown, attempt: { workflowRunId: string; projectId: string }): Promise<unknown> };
+    await lifecycle.beginRenderWorkSetWithinTransaction(db.client, { workflowRunId: RUN, projectId: PROJECT });
+    return db.statements.some((sql) => sql.includes('render."workflowRunId" IS NULL'));
+  };
+  expect(await adopted(`export:${EXPORT}:0`)).toBe(false);
+  expect(await adopted(`export-retry:${EXPORT}:1`)).toBe(false);
+  expect(await adopted(`drain-${RUN}`)).toBe(true);
 });
 
 test("a format that settles never lowers the percent the renderer reported, and an export asked for again starts over", async () => {

@@ -153,6 +153,7 @@ import {
 	workspaceService,
 	type WorkspaceCapability,
 } from "./workspace.service";
+import { isExportRun, notExportRun } from "./render-run-kind";
 import { getWorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { appendWorkspaceEvent } from "./workspace-event";
 import {
@@ -220,9 +221,6 @@ export async function withRenderEventProgress<Run extends Pick<PrismaWorkflowRun
 	return event && event.progress > run.progress ? { ...run, progress: event.progress } : run;
 }
 
-/** The key prefixes of a render run one export was admitted with (`handoffClipExportWithinTransaction`, `retryFailedClipExportWithinTransaction`). */
-const EXPORT_RUN_KEYS = ["export:", "export-retry:"] as const;
-
 /** The live run a Project's progress follows. An export renders beside the clips' own run, so it
  * is followed only when nothing else is live. */
 async function liveProjectRun(prisma: Pick<PrismaClient, "workflowRun">, projectId: string) {
@@ -231,7 +229,7 @@ async function liveProjectRun(prisma: Pick<PrismaClient, "workflowRun">, project
 		orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
 		select: { ...workflowRunSnapshotSelect, idempotencyKey: true },
 	});
-	return live.find((run) => !EXPORT_RUN_KEYS.some((prefix) => run.idempotencyKey.startsWith(prefix))) ?? live[0] ?? null;
+	return live.find((run) => !isExportRun(run)) ?? live[0] ?? null;
 }
 
 /**
@@ -667,23 +665,20 @@ export class ProjectService {
 	/**
 	 * Whether a render run of this Project ever settled (completed, partial or
 	 * failed): a render after that is a re-render, never the first generation.
-	 * An export's own run says nothing: it can settle while the first batch renders.
+	 * An export's own run can settle while the first batch still renders, so it
+	 * counts only once no clips' run is live.
 	 * A stored fact, unlike the bounded event history. Scoped by Workspace, so
 	 * it answers for this Workspace's Projects only; the caller's snapshot read
 	 * decides access.
 	 */
 	async hasSettledRenderBatch(scope: ActorScope, projectId: string): Promise<boolean> {
-		const run = await this.requirePrisma().workflowRun.findFirst({
-			where: {
-				projectId,
-				project: { workspaceId: scope.workspaceId },
-				stage: "clip_rendering",
-				status: { in: ["completed", "partial", "failed"] },
-				NOT: EXPORT_RUN_KEYS.map((prefix) => ({ idempotencyKey: { startsWith: prefix } })),
-			},
-			select: { id: true },
-		});
-		return run !== null;
+		const runs = this.requirePrisma().workflowRun;
+		const rendering = { projectId, project: { workspaceId: scope.workspaceId }, stage: "clip_rendering" } as const;
+		const settled = { ...rendering, status: { in: ["completed", "partial", "failed"] } } satisfies Prisma.WorkflowRunWhereInput;
+		if (await runs.findFirst({ where: { ...settled, ...notExportRun }, select: { id: true } })) return true;
+		if (!(await runs.findFirst({ where: settled, select: { id: true } }))) return false;
+		const live = await runs.findFirst({ where: { ...rendering, status: { in: ["queued", "running", "waiting"] }, ...notExportRun }, select: { id: true } });
+		return live === null;
 	}
 
 	/**

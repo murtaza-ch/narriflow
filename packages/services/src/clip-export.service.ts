@@ -1365,7 +1365,7 @@ export class ClipExportService {
 
       await syncClipExportAggregate(tx, exportId);
       // Open pages follow exports on the Project's live channel. Pending variants always wait on a
-      // live run (`handoffClipExportWithinTransaction`): the export's own, or the drain that follows it.
+      // live run (`handoffClipExportWithinTransaction`): the export's own, or the clips' run after a watermark reset.
       const live = await tx.workflowRun.findMany({
         where: { projectId: owned.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
         select: { id: true, attemptId: true, status: true, progress: true },
