@@ -837,13 +837,68 @@ describe("Workspace Billing", () => {
       {
         itemId: "si_seat",
         quantity: 2,
-        key: "workspace-seat-workspace-seats-sub_seats-monthly-1-2",
+        key: "workspace-seat-workspace-seats-sub_seats-monthly-create_prorations-1-2",
       },
     ]);
     expect(result.view).toMatchObject({
       desiredAdditionalSeats: 2,
       synchronizedAdditionalSeats: 2,
     });
+  });
+
+  test.each([
+    ["annual", "active", 2, "always_invoice"],
+    ["annual", "active", 0, "always_invoice"],
+    // The credit for a removed seat is an invoice that counts as paid: it must not settle an overdue plan.
+    ["annual", "past_due", 0, "create_prorations"],
+    ["monthly", "active", 2, "create_prorations"],
+  ] as const)("a seat change on a %s %s plan to %d seats uses %s", async (interval, status, desired, expected) => {
+    const seen: string[] = [];
+    const billing = createWorkspaceBillingModule({
+      catalog,
+      store: createInMemoryWorkspaceBillingStore([
+        {
+          workspaceId: "workspace-proration",
+          personal: false,
+          hasNonOwnerMembers: true,
+          pricingTier: "business",
+          status: "active",
+          providerCustomerId: "cus_proration",
+          desiredAdditionalSeats: desired,
+        },
+      ]),
+      provider: {
+        verifyDelivery: () => {
+          throw new Error("not used");
+        },
+        retrieveCurrentState: async () => ({
+          customerId: "cus_proration",
+          ownership: { kind: "verified", workspaceId: "workspace-proration" },
+          subscriptions: [
+            {
+              id: "sub_proration",
+              status,
+              items: [
+                { id: "si_base", priceId: `price_business_${interval}`, quantity: 1 },
+                { id: "si_seat", priceId: `price_business_seat_${interval}`, quantity: 1 },
+              ],
+              createdAt: new Date("2026-08-01T00:00:00.000Z"),
+              effectiveAt: new Date("2026-08-28T00:00:00.000Z"),
+              currentPeriodEnd: new Date("2027-08-01T00:00:00.000Z"),
+              trialEnd: null,
+              cancelAtPeriodEnd: false,
+            },
+          ],
+        }),
+        updateSeatItem: async (input) => void seen.push(input.prorationBehavior),
+        deleteSeatItem: async (input) => void seen.push(input.prorationBehavior),
+      },
+      clock: { now: () => new Date("2026-08-28T10:00:00.000Z") },
+      diagnostics: { record: () => undefined },
+    });
+
+    await billing.reconcileCurrentState("workspace-proration");
+    expect(seen).toEqual([expected]);
   });
 
   test("a seat retry that counts a different quantity never reuses the provider key", async () => {

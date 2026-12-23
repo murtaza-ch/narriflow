@@ -276,6 +276,9 @@ export const WORKSPACE_BILLING_WAKE_EVENT_TYPES = [
   "customer.deleted",
 ] as const;
 
+/** `create_prorations` waits for the next invoice; `always_invoice` charges or credits the change now. */
+type SeatProration = "create_prorations" | "always_invoice";
+
 export interface WorkspaceBillingProvider extends WorkspacePlanChangeProvider {
   verifyDelivery(
     rawBody: string,
@@ -313,7 +316,7 @@ export interface WorkspaceBillingProvider extends WorkspacePlanChangeProvider {
       subscriptionId: string;
       priceId: string;
       quantity: number;
-      prorationBehavior: "create_prorations";
+      prorationBehavior: SeatProration;
     },
     idempotencyKey: string,
   ): Promise<{ itemId: string }>;
@@ -321,12 +324,12 @@ export interface WorkspaceBillingProvider extends WorkspacePlanChangeProvider {
     input: {
       itemId: string;
       quantity: number;
-      prorationBehavior: "create_prorations";
+      prorationBehavior: SeatProration;
     },
     idempotencyKey: string,
   ): Promise<void>;
   deleteSeatItem?(
-    input: { itemId: string; prorationBehavior: "create_prorations" },
+    input: { itemId: string; prorationBehavior: SeatProration },
     idempotencyKey: string,
   ): Promise<void>;
   /** Sets `cancel_at_period_end` on this Workspace's subscription. Setting it twice changes nothing. */
@@ -2311,11 +2314,17 @@ export function createWorkspaceBillingModule(dependencies: {
       }
       if (observed !== desired.desired) {
         try {
+          // Prorations alone wait for the next invoice, which on a yearly plan can be
+          // a year away, so there a seat is invoiced at once. Not while a payment is
+          // overdue: a removed seat's credit is an invoice that counts as paid, and
+          // it would make the subscription look paid too.
+          const prorationBehavior: SeatProration =
+            mapped.interval === "annual" && subscription.status === "active" ? "always_invoice" : "create_prorations";
           // A returning subscription or an interval change must never replay an
           // earlier provider operation for the same membership revision. The
           // quantity is part of the key because count and revision are read
           // apart: a retry that counts differently is a different operation.
-          const operationKey = `workspace-seat-${workspaceId}-${subscription.id}-${mapped.interval}-${desired.revision}-${desired.desired}`;
+          const operationKey = `workspace-seat-${workspaceId}-${subscription.id}-${mapped.interval}-${prorationBehavior}-${desired.revision}-${desired.desired}`;
           if (!providerSeat && desired.desired > 0) {
             if (!dependencies.provider.createSeatItem) {
               throw new WorkspaceBillingError(
@@ -2331,7 +2340,7 @@ export function createWorkspaceBillingModule(dependencies: {
                       (candidate) => candidate.interval === mapped.interval,
                     )?.priceId ?? "",
                   quantity: desired.desired,
-                  prorationBehavior: "create_prorations",
+                  prorationBehavior,
                 },
                 operationKey,
               ),
@@ -2349,7 +2358,7 @@ export function createWorkspaceBillingModule(dependencies: {
               dependencies.provider.deleteSeatItem!(
                 {
                   itemId: providerSeat.id!,
-                  prorationBehavior: "create_prorations",
+                  prorationBehavior,
                 },
                 operationKey,
               ),
@@ -2368,7 +2377,7 @@ export function createWorkspaceBillingModule(dependencies: {
                 {
                   itemId: providerSeat.id!,
                   quantity: desired.desired,
-                  prorationBehavior: "create_prorations",
+                  prorationBehavior,
                 },
                 operationKey,
               ),
