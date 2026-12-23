@@ -16,14 +16,15 @@ async function harness(options: { probe?(path: string, facts: Record<string, unk
   const subtitles = join(directory, "captions.ass");
   const { video, captionAss, manifest } = cutClipVideo({ source: "/w/source.mp4", subtitles, text: "/w/text.ass" });
   await writeFile(subtitles, captionAss);
+  const titles: string[] = [];
   const commands: string[][] = [], progress: number[] = [], omissions: number[][] = [];
   const probe = (args: readonly string[]) => {
     const path = args.at(-1)!;
     const command = commands.find((candidate) => candidate.at(-1) === path);
     const frames = command?.[command.indexOf("-frames:v") + 1];
-    const facts = path.endsWith(".wav") ? { codec_name: "pcm_s16le", channels: 2, sample_rate: "48000", duration: "6.006000" }
+    const facts = path.endsWith(".wav") ? { codec_name: "pcm_f32le", channels: 2, sample_rate: "48000", duration: "6.006000" }
       : path.endsWith("source.mp4") ? { codec_name: "h264", nb_frames: frames, width: 1920, height: 1080 }
-      : args.includes("a:0") ? { codec_name: "pcm_s16le", channels: 2, sample_rate: "48000" }
+      : args.includes("a:0") ? { codec_name: "pcm_f32le", channels: 2, sample_rate: "48000" }
       : { codec_name: "qtrle", pix_fmt: "argb", nb_frames: frames, width: 1080, height: 1920 };
     return options.probe?.(path, facts) ?? facts;
   };
@@ -32,7 +33,7 @@ async function harness(options: { probe?(path: string, facts: Record<string, unk
     title: "Q&A / one", outputPath: join(directory, "out.zip"), directory, video, hasHdrAssets: false,
     captionCues: [{ startSec: 0, endSec: 1, text: "Cut", language: "en" }],
     compileCaptions: (omit) => { if (omit.size > 0) omissions.push([...omit]); return captionAss; },
-    compileText: (_plan, omit) => { if (omit.size > 0) omissions.push([...omit]); return "text script"; },
+    compileText: (layerId, omit) => { titles.push(layerId); if (omit.size > 0) omissions.push([...omit]); return "text script"; },
     prepareGraphics: async () => ({ runs: [] }),
     run: async (args, runOptions) => {
       commands.push(args);
@@ -44,13 +45,13 @@ async function harness(options: { probe?(path: string, facts: Record<string, unk
     workerProcess, signal: new AbortController().signal, madeAt: new Date("2026-12-23T00:00:00Z"),
     reportProgress: (percent) => progress.push(percent),
   };
-  return { input, commands, progress, omissions, subtitles, planned: manifest };
+  return { input, commands, progress, omissions, titles, subtitles, planned: manifest };
 }
 const failure = (work: Promise<unknown>) => work.then(() => null, (error: unknown) => error);
 const isPiece = (args: string[]) => args.includes("qtrle");
 
 test("a package holds every file its timeline names, under one folder, and leaves only the ZIP", async () => {
-  const { input, commands, progress, planned } = await harness();
+  const { input, commands, progress, titles, planned } = await harness();
   const { manifest, sizeBytes } = await buildEditorPackage(input);
   expect(manifest.pieces).toEqual(planned.pieces);
   const listed = spawnSync("python3", ["-c", "import sys,zipfile,json; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps({i:len(z.read(i)) for i in z.namelist()})); print(json.dumps(z.read('Q&A one/Open in Premiere.xml').decode()))", input.outputPath]).stdout.toString().split("\n");
@@ -66,10 +67,11 @@ test("a package holds every file its timeline names, under one folder, and leave
   expect((await readdir(directory)).sort()).toEqual(["captions.ass", "out.zip"]);
   expect(progress.at(-1)).toBe(95);
   expect(progress).toEqual([...progress].sort((a, b) => a - b));
+  expect(titles).toEqual(["title"]);
   // The picture is the video's own command without text, captions, music and effects.
   const picture = commands[0]!.join(" ");
   expect(picture).toContain("composition_scene_2");
-  expect(picture).toContain("-c:a pcm_s16le");
+  expect(picture).toContain("-c:a pcm_f32le");
   expect(picture).not.toMatch(/\bass=|\/assets\//);
 });
 
@@ -91,6 +93,18 @@ test("a sound file that is too short, or an FFmpeg failure, fails the package to
   // The other pieces stop: only the ones already running were started.
   expect(failed.commands.filter(isPiece).length).toBeLessThanOrEqual(4);
   expect(await readdir(directory)).not.toContain("out.zip");
+});
+
+test("the first failure is the reason, not what stops after it", async () => {
+  const permanent = new Error("permanent"), later = new Error("later");
+  let pieces = 0;
+  const { input } = await harness({ run: async (args) => {
+    if (!isPiece(args)) return;
+    // The last piece to start fails first.
+    if (++pieces === 1) { await Bun.sleep(20); throw later; }
+    if (pieces === 2) throw permanent;
+  } });
+  expect(await failure(buildEditorPackage(input))).toBe(permanent);
 });
 
 test("a glyph no font draws is left out of the piece's script, as in the video", async () => {

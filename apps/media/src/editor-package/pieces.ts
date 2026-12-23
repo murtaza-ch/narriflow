@@ -65,7 +65,7 @@ export function pieceCommand(input: {
   return [
     // Four pieces run at once, so each keeps its filters on one thread.
     "-y", "-filter_threads", "1", "-filter_complex_threads", "1",
-    ...(stage.logoPath ? ["-loop", "1", "-i", stage.logoPath, "-loop", "1", "-i", stage.logoPath] : []),
+    ...(stage.logoPath ? ["-i", stage.logoPath, "-i", stage.logoPath] : []),
     "-filter_complex", drawnOn(black, "[on_black]", 0),
     "-filter_complex", drawnOn(white, "[on_white]", 1),
     "-filter_complex", [

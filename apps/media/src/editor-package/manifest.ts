@@ -111,9 +111,11 @@ export function planWithLayers(plan: ClipCompositionPlan, targetId: string, laye
   return { ...plan, targets: [{ ...packageTarget(plan, targetId), visualLayers: layers }] };
 }
 
-/** The layers `media/picture.mp4` keeps: those under every title that cannot be a flat overlay, or that a title covers. */
+/** The layers `media/picture.mp4` keeps: those under every title that cannot be a flat overlay, or that a title covers.
+ * Fades become pieces, but their layer stays without its windows: it also puts the picture on the clip's frame clock. */
 export function pictureLayers(target: CompositionTargetPlan): CompositionVisualLayer[] {
-  return target.visualLayers.filter((layer) => layer.kind === "picture_effects" || layer.kind === "media-overlay");
+  return target.visualLayers.flatMap((layer): CompositionVisualLayer[] =>
+    layer.kind === "picture_covers" ? [{ ...layer, windows: [] }] : layer.kind === "picture_effects" || layer.kind === "media-overlay" ? [layer] : []);
 }
 
 /** The footage around the clip. It starts a whole number of frames before the clip, so both files take the same

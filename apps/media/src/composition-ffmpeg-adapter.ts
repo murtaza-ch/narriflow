@@ -2265,7 +2265,7 @@ interface LogoOverlay {
 type AudioEncoder = "aac" | "pcm";
 
 function audioEncoderArgs(encoder: AudioEncoder | undefined): string[] {
-	return encoder === "pcm" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", "128k"];
+	return encoder === "pcm" ? ["-c:a", "pcm_f32le"] : ["-c:a", "aac", "-b:a", "128k"];
 }
 
 export interface ClipCompositionCommandInput {

@@ -46,7 +46,7 @@ test("a caption piece is a window of the whole clip's script", () => {
 
 test("the logo piece reads the logo for each canvas, and holds one frame", () => {
   expect(command("logo", { logoPath: "/w/logo.png" })).toEqual(expected({
-    firstDrawn: 180, frames: 360, still: true, inputs: ["-loop", "1", "-i", "/w/logo.png", "-loop", "1", "-i", "/w/logo.png"],
+    firstDrawn: 180, frames: 360, still: true, inputs: ["-i", "/w/logo.png", "-i", "/w/logo.png"],
     draw: (output, index) => `[${index}:v]scale=194:-1,format=rgba,colorchannelmixer=aa=0.800[composition_logo_0];[canvas][composition_logo_0]overlay=W-w-112:64${output}`,
   }));
 });

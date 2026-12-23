@@ -9,7 +9,8 @@ interface MediaFile {
   readonly path: string;
   readonly frames: number;
   readonly video?: { readonly width: number; readonly height: number };
-  readonly audio?: boolean;
+  /** Bits in one sample. */
+  readonly audio?: 16 | 32;
 }
 
 /** FCP7 XML names a rate by its rounded frames per second and says whether it is the 1000/1001 one. */
@@ -38,7 +39,7 @@ export function editorPackageXml(manifest: EditorPackageManifest): string {
     const id = `file-${fileIds.size + 1}`;
     fileIds.set(file.path, id);
     const video = file.video ? `<video><samplecharacteristics>${rate}${size(file.video)}</samplecharacteristics></video>` : "";
-    const audio = file.audio ? "<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>" : "";
+    const audio = file.audio ? `<audio><samplecharacteristics><depth>${file.audio}</depth><samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>` : "";
     return `<file id="${id}"><name>${escapeXml(file.path.split("/").at(-1)!)}</name><pathurl>${escapeXml(file.path)}</pathurl>${rate}<duration>${file.frames}</duration><media>${video}${audio}</media></file>`;
   };
 
@@ -49,7 +50,7 @@ export function editorPackageXml(manifest: EditorPackageManifest): string {
   const linkXml = (ref: string, type: "video" | "audio", track: number, clip: number) =>
     `<link><linkclipref>${ref}</linkclipref><mediatype>${type}</mediatype><trackindex>${track}</trackindex><clipindex>${clip}</clipindex></link>`;
 
-  const sourceFile: MediaFile = { path: SOURCE_PATH, frames: source.frames, video: source, audio: manifest.audio.source };
+  const sourceFile: MediaFile = { path: SOURCE_PATH, frames: source.frames, video: source, ...(manifest.audio.source ? { audio: 16 } : {}) };
   const motionXml = (shot: OriginalShot) => {
     // `media/source.mp4` may be smaller than the source the placements are measured in.
     const planWidth = manifest.sourceSize.width;
@@ -112,7 +113,7 @@ export function editorPackageXml(manifest: EditorPackageManifest): string {
   const audioTracks = stems.flatMap((stem, stemIndex) => [0, 1].map((side) => {
     const id = (channel: number) => `stem-${stemIndex + 1}-${channel + 1}`;
     const links = [0, 1].map((channel) => linkXml(id(channel), "audio", 2 * stemIndex + channel + 1, 1)).join("");
-    return audioTrack(side, itemXml({ id: id(side), name: stem.name, enabled: true, startFrame: 0, frames, sourceFrame: 0, file: { path: stem.path, frames, audio: true }, extra: sourceTrack(side) + links }, ' premiereChannelType="stereo"'));
+    return audioTrack(side, itemXml({ id: id(side), name: stem.name, enabled: true, startFrame: 0, frames, sourceFrame: 0, file: { path: stem.path, frames, audio: 32 }, extra: sourceTrack(side) + links }, ' premiereChannelType="stereo"'));
   }));
   if (manifest.audio.source && firstTile.length > 0) {
     for (const side of [0, 1]) {

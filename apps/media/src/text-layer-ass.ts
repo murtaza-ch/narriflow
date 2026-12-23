@@ -44,6 +44,8 @@ export function renderTextLayerTrack(input: {
   readonly frameRate?: FrameRate;
   /** Uploaded fonts the render resolved, by `brandFontKey` (`id:fingerprint`). */
   readonly fonts?: ReadonlyMap<string, SceneUploadFont>;
+  /** Writes only this layer, in the face it has among all of them. */
+  readonly onlyLayerId?: string;
 }): TextLayerTrack {
   if (input.layers.length === 0) return { ass: "", notices: [], omitted: [], uploads: [], collisions: [] };
   const fonts = input.fonts ?? new Map<string, SceneUploadFont>();
@@ -54,6 +56,7 @@ export function renderTextLayerTrack(input: {
   const notices = new Map<string, CaptionGlyphNotice>();
   const omitted: TextLayerOmittedGlyph[] = [];
   input.layers.forEach((layer, index) => {
+    if (input.onlyLayerId !== undefined && layer.value.id !== input.onlyLayerId) return;
     // One measurer per layer, so an omitted code point is reported by the layer it was left out of.
     // A layer's paragraph direction comes from its own text (no caption language).
     const report = { notices, omitted: new Map<string, { codePoint: string; cueIndex: number }>() };
@@ -71,7 +74,7 @@ export function renderTextLayerTrack(input: {
 }
 
 /** The Text Layer track of one plan target, on frames of `frameRate` (`compositionFrameRate`). */
-export function compileCompositionPlanTextLayers(plan: ClipCompositionPlan, targetId: string, omitCodePoints?: ReadonlySet<number>, frameRate?: FrameRate, fonts?: ReadonlyMap<string, SceneUploadFont>): TextLayerTrack {
+export function compileCompositionPlanTextLayers(plan: ClipCompositionPlan, targetId: string, omitCodePoints?: ReadonlySet<number>, frameRate?: FrameRate, fonts?: ReadonlyMap<string, SceneUploadFont>, onlyLayerId?: string): TextLayerTrack {
   const target = plan.targets.find((candidate) => candidate.id === targetId);
   if (!target) throw new Error("clip_composition_target_missing");
   return renderTextLayerTrack({
@@ -80,5 +83,6 @@ export function compileCompositionPlanTextLayers(plan: ClipCompositionPlan, targ
     ...(omitCodePoints ? { omitCodePoints } : {}),
     ...(frameRate ? { frameRate } : {}),
     ...(fonts ? { fonts } : {}),
+    ...(onlyLayerId === undefined ? {} : { onlyLayerId }),
   });
 }

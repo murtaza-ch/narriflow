@@ -114,6 +114,12 @@ describe("internal name collisions", () => {
     expect(track.collisions).toEqual([{ layerId: "b", requested: { id: SECOND.id, fingerprint: SECOND.fingerprint }, name: "Geist SemiBold", drawnAs: { kind: "upload", upload: { id: UPLOAD.id, fingerprint: UPLOAD.fingerprint } } }]);
     const pieces = layout(layers, both).scene.pieces.filter((piece) => piece.kind === "text");
     expect(pieces.map((piece) => piece.kind === "text" && piece.upload?.id)).toEqual([UPLOAD.id, UPLOAD.id]);
+    // A layer written alone keeps the face it lost to: its lines are the whole script's lines.
+    const alone = renderTextLayerTrack({ layers: layers.map(planLayer), canvas: CANVAS, fonts: both, onlyLayerId: "b" }).ass;
+    const lines = (ass: string) => ass.split("\n").filter((line) => line.startsWith("Dialogue:"));
+    expect(lines(alone).length).toBeGreaterThan(0);
+    expect(lines(alone)).toEqual(lines(track.ass).slice(-lines(alone).length));
+    expect(alone).not.toContain("First");
   });
 
   test("an upload named like a vendored face draws as the vendored face", () => {

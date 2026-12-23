@@ -1,11 +1,14 @@
 import type { FrameRate } from "@narriflow/validators";
 import { type BoundCompositionAudioRenderRequest, buildAudioMixFilter, type CompositionEncoder, httpSourceInputArgs } from "../composition-ffmpeg-adapter";
 import { hdrColorOf, hdrToSdrChain } from "../hdr-to-sdr";
+import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "../source-frame-grid";
 import type { WorkerMediaInspection } from "../worker-process";
 import type { SourceWindow } from "./manifest";
 
 const rateText = (rate: FrameRate) => `${rate.numerator}/${rate.denominator}`;
-const WAV = ["-ar", "48000", "-c:a", "pcm_s16le"];
+/** Floating point: a stem can be louder than full scale where the whole mix is not, and must not clip on its own. */
+export const SOUND_CODEC = "pcm_f32le";
+const WAV = ["-ar", "48000", "-c:a", SOUND_CODEC];
 
 /** Files the stems read: 1 for a mono mix, else 2. FFmpeg gives a mix the channels of its first input. */
 export type MixChannels = 1 | 2;
@@ -76,11 +79,16 @@ export function stemArgs(input: {
   ];
 }
 
-/** The original footage around the clip at the timeline's rate, upright, in standard colour. */
+/**
+ * The original footage around the clip at the timeline's rate, upright, in standard colour. Footage with an uneven
+ * rate goes through the render's own frame grid, so each frame here is the one the video shows at that moment.
+ */
 export function sourceArgs(input: {
   sourcePath: string;
   source: WorkerMediaInspection;
   window: SourceWindow;
+  /** Where the grid of an uneven source starts decoding (`resolveSourceFrameGridSeek`). */
+  gridSeekSec?: number;
   frameRate: FrameRate;
   encoder: Pick<CompositionEncoder, "preset">;
   outputPath: string;
@@ -88,11 +96,15 @@ export function sourceArgs(input: {
   const { window, frameRate } = input;
   const hdr = hdrColorOf(input.source);
   const fps = frameRate.numerator / frameRate.denominator;
+  const grid = input.source.videoClock?.constantRate;
+  const opened = httpSourceInputArgs(input.sourcePath);
+  const clock = grid ? sourceFrameGridFilter(grid, window.startSec) : `fps=${rateText(frameRate)}:start_time=0`;
   return [
-    "-y", ...httpSourceInputArgs(input.sourcePath),
-    "-ss", window.startSec.toFixed(6), "-t", (window.frames / fps).toFixed(6), "-i", input.sourcePath,
-    "-map", "0:v:0", ...(input.source.hasAudio ? ["-map", "0:a:0"] : []),
-    "-vf", `${hdr ? `${hdrToSdrChain(hdr)},` : ""}fps=${rateText(frameRate)}:start_time=0,scale=${window.width}:${window.height},setsar=1`,
+    "-y", ...opened, "-ss", window.startSec.toFixed(6), "-t", (window.frames / fps).toFixed(6), "-i", input.sourcePath,
+    // The grid reads the picture from its own input; the sound keeps the exact seek.
+    ...(grid ? [...opened, ...sourceFrameGridInputArgs(input.gridSeekSec ?? 0), "-i", input.sourcePath] : []),
+    "-map", grid ? "1:v:0" : "0:v:0", ...(input.source.hasAudio ? ["-map", "0:a:0"] : []),
+    "-vf", `${hdr ? `${hdrToSdrChain(hdr)},` : ""}${clock},scale=${window.width}:${window.height},setsar=1`,
     "-frames:v", String(window.frames),
     // A keyframe every second keeps scrubbing smooth in an editor.
     "-c:v", "libx264", "-preset", input.encoder.preset, "-crf", "18", "-g", String(Math.max(1, Math.round(fps))), "-pix_fmt", "yuv420p", "-r", rateText(frameRate),

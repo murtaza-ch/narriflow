@@ -27,6 +27,7 @@ import {
   compileCompositionPlanAudioSchedule,
   compileCompositionPlanVisualLayers,
 } from "./composition-ffmpeg-adapter";
+import { pictureEffectStageParts } from "./picture-effect-stage";
 import { MAX_INLINE_FILTERGRAPH_BYTES, transportRenderCommand } from "./render-command-transport";
 
 /**
@@ -404,8 +405,14 @@ describe("layer validation", () => {
     expect(compileWindow(patch as Partial<CompositionPictureEffectWindow>)).toThrow(invalid);
   });
 
-  test("is rejected: a layer with no window, or one that is not the full canvas", () => {
-    expect(compileWindow({}, { windows: [] })).toThrow(invalid);
+  test("a layer with no window only sets the frame clock", () => {
+    const [layer] = planOf([{ effect: "zoom-in", startSec: 1, endSec: 1.5 }]).targets[0]!.visualLayers;
+    if (layer?.kind !== "picture_effects") throw new Error("the plan has no effect layer");
+    const parts = pictureEffectStageParts({ layer: { ...layer, windows: [] }, canvas: layer.destination, fps: { numerator: 30_000, denominator: 1001 }, clipEndSec: 2, source: "[in]", output: "[out]", prefix: "p", stageClock: true });
+    expect(parts).toEqual(["[in]fps=30000/1001[out]"]);
+  });
+
+  test("is rejected: a layer that is not the full canvas", () => {
     expect(compileWindow({}, { destination: { x: 0, y: 0, width: 300, height: 480 } })).toThrow("invalid_clip_composition_visual_destination");
     expect(compileWindow({}, { destination: { x: 0, y: 0, width: 200, height: 480 } })).toThrow(invalid);
     expect(compileWindow({}, { destination: { x: 0, y: 10, width: 270, height: 470 } })).toThrow(invalid);

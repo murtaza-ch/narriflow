@@ -1094,8 +1094,9 @@ function compileTextLayerTrack(
 	frameRate: FrameRate,
 	fonts: RenderBrandFonts,
 	omitCodePoints?: ReadonlySet<number>,
+	onlyLayerId?: string,
 ): TextLayerTrack {
-	const track = compileCompositionPlanTextLayers(plan, targetId, omitCodePoints, frameRate, fonts);
+	const track = compileCompositionPlanTextLayers(plan, targetId, omitCodePoints, frameRate, fonts, onlyLayerId);
 	for (const collision of track.collisions) {
 		// Two faces with one internal name cannot both reach libass: the layer draws the face that won (textLayerFaces).
 		log("info", "text_layer_font_name_collision", { ...context, phase: "text_layer_fonts", disposition: "degraded", layerId: collision.layerId, fontId: collision.requested.id, name: collision.name, drawnAs: collision.drawnAs.kind === "upload" ? collision.drawnAs.upload.id : collision.drawnAs.face });
@@ -3788,7 +3789,7 @@ async function renderClipGroup(input: {
 					recordCaptionWarnings(output, track);
 					return track.ass;
 				},
-				compileText: (own, omit) => compileTextLayerTrack(own, output.clipRenderId, context, textFrameRate, customFonts, omit).ass,
+				compileText: (layerId, omit) => compileTextLayerTrack(plan, output.clipRenderId, context, textFrameRate, customFonts, omit, layerId).ass,
 				prepareGraphics: (own, omit, name) => writeMotionStage(compileMotionGraphicTrack(own, output.clipRenderId, context, textFrameRate, omit), name),
 				run: (args, { durationSec, hdr, onShare, recoverGlyphs }) => executeRenderCommand({
 					directory: tempDir, primaryArgs: args, context,

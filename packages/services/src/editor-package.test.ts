@@ -145,7 +145,6 @@ describe("creating an Editor Package", () => {
       [{ variant: { status: "rendering", storageKey: null, durationSec: null } }, "editor_package_source_not_ready"],
       [{ variant: { status: "failed", storageKey: null } }, "editor_package_source_not_ready"],
       [{ video: null }, "editor_package_unsupported_source"],
-      [{ video: { ...probe.video, frameRate: { numerator: 25, denominator: 2 } } }, "editor_package_unsupported_frame_rate"],
       [{ variant: { durationSec: EDITOR_PACKAGE_MAX_CLIP_SEC + 0.1 } }, "editor_package_clip_too_long"],
       [{ sourceGone: true }, "source_unavailable"],
       [{ inFlight: { workspace: EDITOR_PACKAGE_WORKSPACE_IN_FLIGHT } }, "editor_package_busy"],

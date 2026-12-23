@@ -7,15 +7,18 @@ test("a clip title in any language becomes a folder name every system accepts", 
   expect(packageFolderName("  a/b\\c: \"why?\" <now> | *  ")).toBe("a b c why now");
   expect(packageFolderName("../../etc/passwd")).toBe("etc passwd");
   expect(packageFolderName("line\none\u0000\u202e two 🚀")).toBe("line one two 🚀");
-  expect(packageFolderName("CON")).toBe("CON-clip");
+  for (const name of ["CON", "con.txt", "COM¹", "lpt9.tar.gz"]) expect(packageFolderName(name)).toBe(`Clip ${name}`);
+  expect(packageFolderName("Contents")).toBe("Contents");
   expect(packageFolderName("ends with a dot. ")).toBe("ends with a dot");
   for (const empty of ["", "   ", "...", "???"]) expect(packageFolderName(empty)).toBe("narriflow-clip");
 });
 
 test("a long name is cut between characters, never inside an emoji", () => {
   const name = packageFolderName("🚀".repeat(200));
-  expect([...name]).toHaveLength(80);
-  expect(name).not.toMatch(/\p{Surrogate}/u);
+  expect(name).toBe("🚀".repeat(60));
+  expect(packageFolderName("a".repeat(200))).toHaveLength(80);
+  // A file name holds 255 bytes on macOS and Linux, and one character here is four.
+  for (const long of ["🚀", "語", "é", "a"]) expect(Buffer.byteLength(packageFolderName(long.repeat(200)))).toBeLessThanOrEqual(240);
 });
 
 test("XML text is escaped, and characters XML cannot hold are dropped", () => {

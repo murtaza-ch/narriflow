@@ -4,8 +4,9 @@ import { type ClipCompositionPlan, formatSubtitles } from "@narriflow/compositio
 import type { CaptionCue } from "@narriflow/composition-plan";
 import { EDITOR_PACKAGE_MAX_BYTES } from "@narriflow/validators";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
-import { type ClipCompositionCommandInput, compileClipCompositionCommand, type MotionGraphicStage, renderOutputFrameRate } from "../composition-ffmpeg-adapter";
+import { type ClipCompositionCommandInput, compileClipCompositionCommand, httpSourceInputArgs, type MotionGraphicStage, renderOutputFrameRate } from "../composition-ffmpeg-adapter";
 import { compositionOutputExpectation, type RenderOutputExpectation, type ValidatedRenderResult } from "../render-output-validation";
+import { resolveSourceFrameGridSeek } from "../source-frame-grid";
 import type { WorkerProcessModule } from "../worker-process";
 import { writePackageArchive } from "./archive";
 import { HOW_TO_FILE_NAME, howToOpenText, TIMELINE_FILE_NAME } from "./how-to-open";
@@ -14,7 +15,7 @@ import {
   buildEditorPackageManifest, DIALOGUE_PATH, type EditorPackageManifest, type EditorPackagePiece, manifestMediaPaths, MUSIC_PATH, packageTarget,
   PICTURE_PATH, pictureLayers, planWithLayers, SFX_PATH, SOURCE_PATH, sourceWindow, SUBTITLES_PATH,
 } from "./manifest";
-import { dialogueAudio, dialoguePartArgs, type MixChannels, picturePartArgs, sourceArgs, stemArgs } from "./media-files";
+import { dialogueAudio, dialoguePartArgs, type MixChannels, picturePartArgs, SOUND_CODEC, sourceArgs, stemArgs } from "./media-files";
 import { type PieceColor, pieceColor, pieceCommand, type PieceStage } from "./pieces";
 import { editorPackageXml } from "./xmeml";
 
@@ -36,7 +37,8 @@ export interface EditorPackageInput {
   readonly captionCues: readonly CaptionCue[];
   /** Each writes the script of one target; `omit` leaves out code points no font draws. */
   compileCaptions(omit: ReadonlySet<number>): string;
-  compileText(plan: ClipCompositionPlan, omit: ReadonlySet<number>): string;
+  /** One title alone, in the font the whole clip gives it. */
+  compileText(layerId: string, omit: ReadonlySet<number>): string;
   /** Writes the graphic's scripts under `name` and binds its images. */
   prepareGraphics(plan: ClipCompositionPlan, omit: ReadonlySet<number>, name: string): Promise<MotionGraphicStage>;
   run(args: string[], options: { durationSec: number; hdr?: boolean; onShare?(share: number): void; recoverGlyphs?: GlyphRecovery }): Promise<void>;
@@ -129,7 +131,11 @@ export async function buildEditorPackage(input: EditorPackageInput): Promise<{ m
   }
   between(PROGRESS.pictureCheck, PROGRESS.sound)(0.25);
 
-  await input.run(sourceArgs({ sourcePath: video.sourcePath, source, window, frameRate, encoder: video.encoder, outputPath: file(SOURCE_PATH) }),
+  const gridRate = source.videoClock?.constantRate;
+  const gridSeekSec = gridRate ? await resolveSourceFrameGridSeek({
+    workerProcess: input.workerProcess, sourcePath: video.sourcePath, seekSec: window.startSec, rate: gridRate, signal, deadlineMs: PROBE_DEADLINE_MS, openArgs: httpSourceInputArgs(video.sourcePath),
+  }) : 0;
+  await input.run(sourceArgs({ sourcePath: video.sourcePath, source, window, gridSeekSec, frameRate, encoder: video.encoder, outputPath: file(SOURCE_PATH) }),
     { durationSec: window.frames / fps, hdr: input.hasHdrAssets, onShare: between(PROGRESS.pictureCheck, PROGRESS.source) });
   await keep(SOURCE_PATH);
   const sourceFacts = await probe(file(SOURCE_PATH), "v:0");
@@ -170,15 +176,16 @@ export async function buildEditorPackage(input: EditorPackageInput): Promise<{ m
       return rewriting;
     };
     const stageOf = async (piece: EditorPackagePiece, index: number): Promise<{ stage: PieceStage; recoverGlyphs?: GlyphRecovery; scripts: string[] }> => {
-      const own = planWithLayers(plan, targetId, [piece.layer]);
-      switch (piece.kind) {
+      const { layer } = piece;
+      switch (layer.kind) {
         case "text": {
           const path = work(`text-${index}.ass`);
-          const write = (omit: ReadonlySet<number>) => writeFile(path, input.compileText(own, omit), "utf8");
+          const write = (omit: ReadonlySet<number>) => writeFile(path, input.compileText(layer.value.id, omit), "utf8");
           await write(new Set());
           return { stage: { textAssPath: path, textFontsDirectory: video.assets.textFontsDirectory }, recoverGlyphs: write, scripts: [path] };
         }
-        case "graphic": {
+        case "motion_graphic": {
+          const own = planWithLayers(plan, targetId, [layer]);
           const write = (omit: ReadonlySet<number>) => input.prepareGraphics(own, omit, work(`graphic-${index}`));
           const motionStage = await write(new Set());
           return { stage: { motionStage }, recoverGlyphs: async (omit) => { await write(omit); }, scripts: motionStage.runs.map((run) => run.assPath) };
@@ -188,7 +195,7 @@ export async function buildEditorPackage(input: EditorPackageInput): Promise<{ m
         case "logo":
           if (!video.assets.logo) throw new Error("clip_composition_logo_input_missing");
           return { stage: { logoPath: video.assets.logo.filePath }, scripts: [] };
-        case "fade":
+        case "picture_covers":
           return { stage: {}, scripts: [] };
       }
     };
@@ -196,13 +203,15 @@ export async function buildEditorPackage(input: EditorPackageInput): Promise<{ m
     const totalFrames = manifest.pieces.reduce((sum, piece) => sum + piece.frames, 0);
     let doneFrames = 0;
     const queue = [...manifest.pieces.entries()];
-    let failed = false;
+    // The first failure is the reason: the pieces that stop after it can fail in other ways.
+    const failures: unknown[] = [];
     const worker = async () => {
-      for (let next = queue.shift(); next && !failed; next = queue.shift()) {
+      for (let next = queue.shift(); next && failures.length === 0; next = queue.shift()) {
         const [index, piece] = next;
         try {
           signal.throwIfAborted();
           const { stage, recoverGlyphs, scripts } = await stageOf(piece, index);
+          if (failures.length > 0) return;
           await input.run(pieceCommand({ plan, targetId, piece, stage, canvas: manifest.canvas, frameRate, color, outputPath: file(piece.path) }), { durationSec: piece.frames / fps, recoverGlyphs });
           const made = await probe(file(piece.path), "v:0");
           if (made.codec !== "qtrle" || made.pixelFormat !== "argb" || made.frames !== piece.frames || made.width !== manifest.canvas.width || made.height !== manifest.canvas.height) throw incomplete(piece.path, made);
@@ -211,15 +220,13 @@ export async function buildEditorPackage(input: EditorPackageInput): Promise<{ m
           doneFrames += piece.frames;
           report(doneFrames / totalFrames);
         } catch (error) {
-          failed = true;
-          throw error;
+          failures.push(error);
         }
       }
     };
     // Every worker settles before a failure leaves here, so no FFmpeg still writes into the folder.
-    const results = await Promise.allSettled(Array.from({ length: PIECES_AT_ONCE }, worker));
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure) throw failure.reason;
+    await Promise.all(Array.from({ length: PIECES_AT_ONCE }, worker));
+    if (failures.length > 0) throw failures[0];
   }
 
   /** The timeline and the folder name the same files, and the sound files are whole. Pieces were checked as they were made. */
@@ -233,7 +240,7 @@ export async function buildEditorPackage(input: EditorPackageInput): Promise<{ m
     }
     for (const path of expected.filter((name) => name.endsWith(".wav"))) {
       const sound = await probe(file(path), "a:0");
-      if (sound.codec !== "pcm_s16le" || sound.channels !== 2 || sound.sampleRate !== 48_000 || Math.abs(sound.durationSec - durationSec) > 1 / fps) throw incomplete(path, sound);
+      if (sound.codec !== SOUND_CODEC || sound.channels !== 2 || sound.sampleRate !== 48_000 || Math.abs(sound.durationSec - durationSec) > 1 / fps) throw incomplete(path, sound);
     }
     if (sourceFacts.width !== manifest.source.width || sourceFacts.height !== manifest.source.height || sourceFacts.frames < manifest.source.frames) throw incomplete(SOURCE_PATH, sourceFacts);
   }

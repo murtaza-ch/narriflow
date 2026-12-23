@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { EDITOR_PACKAGE_MAX_PIECES } from "@narriflow/validators";
+import { compileCompositionPlanVisualLayers } from "../composition-ffmpeg-adapter";
 import { cutClip, everyLayer, plainClip, TARGET } from "./editor-package.fixtures";
-import { buildEditorPackageManifest, captionFrameRanges, manifestMediaPaths, packTracks, pictureLayers, sourceWindow } from "./manifest";
+import { buildEditorPackageManifest, captionFrameRanges, manifestMediaPaths, packTracks, pictureLayers, planWithLayers, sourceWindow } from "./manifest";
 
 const range = (startFrame: number, endFrame: number) => ({ startFrame, endFrame });
 
@@ -14,7 +15,7 @@ test("every layer kind goes to the picture or to its own files", () => {
   const { manifest, target } = everyLayer();
   const counts = Object.groupBy(manifest.pieces, (piece) => piece.kind);
   const layers = Object.groupBy(target.visualLayers, (layer) => layer.kind);
-  expect(pictureLayers(target).map((layer) => layer.kind)).toEqual(["picture_effects", ...Array(layers["media-overlay"]!.length).fill("media-overlay")]);
+  expect(pictureLayers(target).map((layer) => layer.kind)).toEqual(["picture_effects", ...Array(layers["media-overlay"]!.length).fill("media-overlay"), "picture_covers"]);
   expect(counts.text).toHaveLength(layers.text!.length);
   expect(counts.graphic).toHaveLength(layers.motion_graphic!.length);
   expect(counts.caption).toHaveLength(layers.caption!.length);
@@ -24,6 +25,14 @@ test("every layer kind goes to the picture or to its own files", () => {
   expect(Object.keys(layers).sort()).toEqual(["caption", "logo", "media-overlay", "motion_graphic", "output-treatment", "picture_covers", "picture_effects", "text"]);
   expect(new Set(manifestMediaPaths(manifest)).size).toBe(manifest.pieces.length + 5);
   expect(counts.graphic![0]!.name).toBe("Tweet card photo");
+});
+
+test("a clip whose only effect is a fade keeps the frame clock the fade put on its picture", () => {
+  const { plan, target } = everyLayer();
+  const covers = target.visualLayers.filter((layer) => layer.kind === "picture_covers");
+  const draw = (layers: Parameters<typeof planWithLayers>[2]) => compileCompositionPlanVisualLayers({ plan: planWithLayers(plan, TARGET, layers), targetId: TARGET, inputLabel: "[in]", outputLabel: "[out]", fps: { numerator: 30, denominator: 1 } }).filterParts;
+  expect(draw(covers)[0]).toStartWith("[in]fps=30");
+  expect(draw(pictureLayers({ ...target, visualLayers: covers }))).toEqual(["[in]fps=30[out]"]);
 });
 
 test("pieces start and end on whole frames inside the picture, and captions never overlap", () => {

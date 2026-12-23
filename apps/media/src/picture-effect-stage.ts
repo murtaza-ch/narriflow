@@ -119,7 +119,8 @@ class Clock {
 /**
  * Throws `invalid_clip_composition_picture_effects` when the layer is not what the planner emits: a window outside
  * the layer's active range, `startSec >= endSec`, progress outside 0..1, an effect outside the catalog, a role that
- * contradicts the effect, a picture track on the covers layer, or a cover on the wrong layer.
+ * contradicts the effect, a picture track on the covers layer, or a cover on the wrong layer. A layer without windows
+ * passes: it only sets the frame clock (an Editor Package takes the fades out of its picture and keeps their clock).
  */
 export function assertPictureEffectLayer(layer: PictureEffectLayer, canvas: Canvas): void {
 	const { destination, activeRange, windows } = layer;
@@ -127,8 +128,7 @@ export function assertPictureEffectLayer(layer: PictureEffectLayer, canvas: Canv
 		destination.x !== 0 ||
 		destination.y !== 0 ||
 		destination.width !== canvas.width ||
-		destination.height !== canvas.height ||
-		windows.length === 0
+		destination.height !== canvas.height
 	) {
 		throw new Error(INVALID);
 	}
