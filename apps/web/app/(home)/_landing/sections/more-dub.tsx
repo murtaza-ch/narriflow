@@ -5,9 +5,9 @@ import { useInView, waveformBars } from "../demo";
 import { Footage, ProductLine, restMs, rovingKey, speak, useAutoStep, useCaptionClock, useMotionOk } from "./extras-kit";
 
 /*
- * Voice-over dubbing: one clip, a new voice track per language. The languages are the dubbing panel's
- * list (`app/(app)/projects/[projectId]/dubbing-panel.tsx`, `languageOptions`), in its order with the
- * source language first. The dub's video carries captions in the dubbed language (`dubCaptionWords`,
+ * Voice-over dubbing: one clip, a new voice track per language. These are eight of the product's dub
+ * languages (`DUB_LANGUAGES` in `packages/validators/src/dubbing.ts`), the source language first; the
+ * label gives the full count. The dub's video carries captions in the dubbed language (`dubCaptionWords`,
  * `apps/media/src/tasks/dub-placement.ts`), so the caption line changes with the voice. The voice name
  * is the panel's default (`marin`).
  */
@@ -30,7 +30,7 @@ const STEP_MS = 3600;
 const PRESET = "lyrics";
 const BARS = 46;
 
-export function DubDemo() {
+export function DubDemo({ languageCount }: { languageCount: number }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const near = useInView(rootRef, "400px", { once: true });
   const inView = useInView(rootRef, "0px", { amount: 0.3 });
@@ -79,10 +79,10 @@ export function DubDemo() {
 
       <div className="md__side">
         <p className="md__label" aria-hidden="true">
-          Dub into
+          {`Dub into ${languageCount} languages`}
         </p>
         <fieldset className="md__langs">
-          <legend className="xk-sr">Dub into</legend>
+          <legend className="xk-sr">{`Dub into ${languageCount} languages, for example`}</legend>
           {LANGUAGES.map((entry, i) => {
             const on = i === index;
             return (

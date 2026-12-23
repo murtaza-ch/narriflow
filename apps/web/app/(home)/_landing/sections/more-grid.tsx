@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { CAPTION_SCENES } from "@narriflow/validators";
+import { CAPTION_SCENES, DUB_LANGUAGES } from "@narriflow/validators";
 import { ArrowLink, Frame, type FrameTone, Section, SectionHeader } from "../section-kit";
 import { type BrandTemplateLook, BrandDemo } from "./more-brand";
 import { DubDemo } from "./more-dub";
@@ -86,7 +86,7 @@ export function MoreGrid() {
       title: "Voice-over dubbing",
       line: "A new voice track in another language, timed to the clip.",
       tone: "amber",
-      demo: <DubDemo />,
+      demo: <DubDemo languageCount={DUB_LANGUAGES.length} />,
     },
     {
       key: "posts",

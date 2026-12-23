@@ -13,8 +13,8 @@ function invocation(value: unknown): Invocation {
     input.stages.some(stage => typeof stage !== "string" || !Object.hasOwn(DUBBING_STAGE_OUTPUTS, stage))) throw Error("dubbing_command_invalid");
   return value as Invocation;
 }
-/** The optional transport is a trusted program seam for controlled HTTP gates. */
-export async function runDubbingCli(providerRequest?: DubbingNativeOptions["providerRequest"]) {
+/** The optional transports are trusted program seams for controlled provider gates. */
+export async function runDubbingCli(seams: Pick<DubbingNativeOptions, "providerRequest" | "openVoice"> = {}) {
   const chunks: Buffer[] = [];let size = 0;
   for await (const chunk of process.stdin) { size += chunk.length;if (size > 65536) throw Error("dubbing_command_invalid");chunks.push(chunk); }
   const command = invocation(JSON.parse(Buffer.concat(chunks).toString("utf8"))), url = new URL(command.rpcUrl);
@@ -24,7 +24,7 @@ export async function runDubbingCli(providerRequest?: DubbingNativeOptions["prov
   const input = JSON.parse(await readFile(inputPath, "utf8")), controller = new AbortController(), cancel = () => controller.abort(Error("dubbing_cancelled"));
   process.once("SIGTERM", cancel);process.once("SIGINT", cancel);const timeout = setTimeout(cancel, 45 * 60_000);
   try {
-    const result = await executeDubbing(input, { work, sourceNames: command.sourceNames, stages: command.stages, signal: controller.signal, apiKey: process.env.OPENAI_API_KEY, providerRequest,
+    const result = await executeDubbing(input, { work, sourceNames: command.sourceNames, stages: command.stages, signal: controller.signal, apiKey: process.env.OPENAI_API_KEY, ...seams,
       request: async value => {
         const response = await fetch(url, { method: "POST", redirect: "error", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value), signal: controller.signal });
         if (response.status !== 200 || !response.body) throw Error("dubbing_control_unavailable");

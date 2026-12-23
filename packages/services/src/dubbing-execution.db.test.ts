@@ -7,6 +7,7 @@ import { frozenDubbingRequestSchema } from "@narriflow/validators/dubbing-execut
 import { frozenDubbingRequestHash, dubTranslationRequestBody, dubSpeechIntentHash, dubbingArtifactBindingHash } from "./dubbing-policy";
 import { reserveGenerationUsage } from "./generated-media-usage-ledger";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
+import { OPENAI_DUB_VOICE_MODEL } from "./openai-models";
 import { withServiceEnvironment } from "./runtime-environment";
 import { DubbingExecution, createDubbingExecution } from "./dubbing-execution";
 import { restoreDubWithinTransaction, restoreDubbingPage, recoverDubbingWakesPage } from "./dubbing-recovery";
@@ -35,7 +36,7 @@ suite("Native Dubbing execution", () => {
     const id = randomUUID();
     const request = frozenDubbingRequestSchema.parse({ version: 1, kind: "dubbing_request", dubId: id, workflowRunId: run.id, projectId: project.id, workspaceId: workspace.id, actorUserId: user.id, clipId: clip.id,
       editorRevision: clip.editorRevision, sourceRevision: project.sourceRevision, segments: [0, 1, 2, 3].map(index => ({ startSec: index * 2.5, endSec: index * 2.5 + 2, text: `Source sentence ${index + 1}` })), editedDurationSec: 10,
-      sourceLanguageCode: "en", targetLanguageCode: "es", voice: "marin", aspectRatio: "9:16", provider: "openai", model: "gpt-4o-mini-tts", translationModel: "test-translation" });
+      sourceLanguageCode: "en", targetLanguageCode: "es", voice: "marin", aspectRatio: "9:16", provider: "openai", model: OPENAI_DUB_VOICE_MODEL, translationModel: "test-translation" });
     const dub = await db.$transaction(async tx => {
       const row = await tx.clipDub.create({ data: { id, projectId: project.id, clipId: clip.id, workflowRunId: run.id, targetLanguageCode: "es", voice: "marin", model: request.model, editorRevision: clip.editorRevision,
         frozenRequest: request, requestHash: await frozenDubbingRequestHash(request), createdAt, operationDeadlineAt: new Date(createdAt.getTime() + 45 * 60_000), deploymentEpoch: epoch } });
@@ -81,7 +82,7 @@ suite("Native Dubbing execution", () => {
         objects.set(assignment.storageKey, { bytes, assignment });
         return { assignment, command: { action: "commit-artifact", fence, artifact: { artifactId: assignment.id, role: "probe", bindingHash, contentType: "application/json", byteLength: bytes.length, etag: '"proof"', sha256: createHash("sha256").update(bytes).digest("hex") } } };
       }
-      const translated = [1, 2, 3, 4].map(() => "La traducción ".repeat(1400).trim());
+      const translated = [1, 2, 3, 4].map(() => ({ text: "La traducción ".repeat(1400).trim(), speech: "La traducción ".repeat(1400).trim() }));
       const result = await checkpoint("translation_result", { segments: translated, providerRequestId: "resp_offline" });
       expect(result.command.artifact.byteLength).toBeGreaterThan(65536);expect(result.assignment.maxBytes).toBe(1048576n);
       await expect(send(result.command)).rejects.toMatchObject({ code: "artifact_invalid" });
@@ -98,7 +99,7 @@ suite("Native Dubbing execution", () => {
       expect((await send(result.command)).disposition).toBe("committed");
       const speech = await checkpoint("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, translated) });
       expect(speech.assignment.maxBytes).toBe(65536n);expect((await send(speech.command)).disposition).toBe("committed");
-      expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ translationResultArtifactId: result.assignment.id, speechIntentArtifactId: speech.assignment.id, translatedText: translated.join(" "), operationDeadlineAt: f.dub.operationDeadlineAt });
+      expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ translationResultArtifactId: result.assignment.id, speechIntentArtifactId: speech.assignment.id, translatedText: translated.map(line => line.text).join(" "), operationDeadlineAt: f.dub.operationDeadlineAt });
       expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toEqual(reservation);
     } finally {
       await db.executionInboxReceipt.deleteMany({ where: { deliveryId: { in: receipts } } });
@@ -320,7 +321,7 @@ suite("Native Dubbing execution", () => {
     }
   });
   test("speech intent requires the sealed translated script and sealed audio survives retry as a scoped source", async () => {
-    for (const mode of ["unknown", "reported_unknown", "rejected", "unfit", "retry", "release", "complete"] as const) {
+    for (const mode of ["unknown", "reported_unknown", "rejected", "unfit", "unread", "retry", "release", "complete"] as const) {
     const f = await fixture(), receipts: string[] = [], evidence = new Map<string, unknown>();let loseWakeAck = false;
     try {
       const prepared = await withServiceEnvironment({}, () => f.domain.prepareExecution(f.reference));if (prepared.kind !== "waiting") throw Error("Expected prepared Dub");
@@ -337,19 +338,19 @@ suite("Native Dubbing execution", () => {
         const value = { version: 1, kind: "dubbing_checkpoint", stage, dubId: f.dub.id, requestHash: f.dub.requestHash, ...fields };evidence.set(output.artifactId, value);const raw = JSON.stringify(value);
         await send({ action: "commit-artifact", fence, artifact: { artifactId: output.artifactId, role: "probe", bindingHash: binding, contentType: "application/json", byteLength: raw.length, etag: '"proof"', sha256: createHash("sha256").update(raw).digest("hex") } });return output.artifactId;
       };
-      const texts = ["Uno", "Dos", "Tres", "Cuatro"], text = texts.join(" ");
-      await expect(commit("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, texts) })).rejects.toMatchObject({ code: "artifact_invalid" });
+      const texts = ["Uno", "Dos", "Tres", "20 %"], lines = texts.map(text => ({ text, speech: text === "20 %" ? "veinte por ciento" : text })), text = texts.join(" ");
+      await expect(commit("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, lines) })).rejects.toMatchObject({ code: "artifact_invalid" });
       await commit("translation_intent", { bodySha256: createHash("sha256").update(JSON.stringify(dubTranslationRequestBody(f.request))).digest("hex") });
-      await commit("translation_result", { segments: texts, providerRequestId: "resp_fixture" });
-      await expect(commit("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, texts.slice().reverse()) })).rejects.toMatchObject({ code: "artifact_invalid" });
-      const speechId = await commit("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, texts) });
+      await commit("translation_result", { segments: lines, providerRequestId: "resp_fixture" });
+      await expect(commit("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, lines.slice().reverse()) })).rejects.toMatchObject({ code: "artifact_invalid" });
+      const speechId = await commit("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, lines) });
       const timing = { segments: f.request.segments.map((segment, index) => ({ startSec: segment.startSec, endSec: segment.endSec, tempo: 1, words: [{ text: texts[index], spaceBefore: false, startSec: segment.startSec, endSec: segment.endSec }] })) };
-      if (mode === "unfit") {
+      if (mode === "unfit" || mode === "unread") {
         const binding = await dubbingArtifactBindingHash(f.dub.requestHash!, "final_result"), output = reply.outputs.find(output => output.bindingHash === binding)!;
-        const value = { version: 1, kind: "dubbing_checkpoint", stage: "final_result", dubId: f.dub.id, requestHash: f.dub.requestHash, outcome: "unfit", segmentIndex: 0 };
+        const value = { version: 1, kind: "dubbing_checkpoint", stage: "final_result", dubId: f.dub.id, requestHash: f.dub.requestHash, outcome: mode, segmentIndex: 0 };
         evidence.set(output.artifactId, value);const raw = JSON.stringify(value);
         expect(await send({ action: "commit-artifact", fence, artifact: { artifactId: output.artifactId, role: "probe", bindingHash: binding, contentType: "application/json", byteLength: raw.length, etag: '"proof"', sha256: createHash("sha256").update(raw).digest("hex") } })).toEqual({ disposition: "committed", artifactId: output.artifactId });
-        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "failed", outcomeArtifactId: output.artifactId, errorCode: "dub_narration_unfit", timingArtifactId: null, audioArtifactId: null });
+        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "failed", outcomeArtifactId: output.artifactId, errorCode: mode === "unfit" ? "dub_narration_unfit" : "dub_provider_rejected", timingArtifactId: null, audioArtifactId: null });
         expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "failed", generation: 1, attemptCount: 1, failedCount: 1 });
         expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "released" });
         continue;

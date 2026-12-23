@@ -11,17 +11,18 @@ Evidence comes from two places:
 | Job | Model | Where |
 |---|---|---|
 | Clip selection | Proposer: `gpt-6-luna`, medium reasoning. Editor: `gpt-6.1-terra`, low reasoning. Retries use the priority tier. [Details](#clip-selection-proposer-and-editor) | `packages/services/src/clip-selection-runtime.ts`; `OPENAI_CLIP_EDITOR` in `packages/services/src/openai-models.ts` |
-| On-demand clip title suggestions, social copy, content suite, dubbing translation | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
+| On-demand clip title suggestions, social copy, content suite | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
 | AI speech cleanup (fillers, repeats, false starts, bad takes) | `gpt-6.1-terra`, low reasoning. 62 clips, 10 languages, two blind judges: 96.9% precision vs `gpt-6-luna` low 87.5%; p95 6.8 s; about $0.003 per clip-minute (`.scratch/cleanup-vs-opus/ai-eval-v2.md`) | `SPEECH_CLEANUP_MODEL` in `packages/services/src/openai-models.ts`; Studio: `packages/services/src/speech-cleanup-analysis.ts`; generation: `packages/services/src/generation-speech-cleanup.ts` |
 | Speech-to-text | ElevenLabs `scribe_v3`; Urdu and unknown-language audio on `scribe_v2` | `scribeModelForLanguage` in `packages/validators/src/language.ts`; [ADR 0018](adr/0018-elevenlabs-scribe-transcription.md) |
-| Dubbing voice | `gpt-4o-mini-tts` (**shuts down 2027-01-06**) | `packages/services/src/dubbing.service.ts` |
+| Dubbing translation | `gpt-6-luna`, medium reasoning | `OPENAI_DUB_TRANSLATION_REASONING` in `packages/services/src/openai-models.ts`; the prompt is in `packages/services/src/dubbing-policy.ts` |
+| Dubbing voice | `gpt-live-1.2` over WebSocket. `gpt-transcribe` listens to every line and has a wrong one read again. [Details](#dubbing-voice-tts) | `OPENAI_DUB_VOICE_MODEL`, `OPENAI_DUB_LISTENER_MODEL` in `packages/services/src/openai-models.ts`; `apps/media/src/dubbing-voice.ts` |
 | Studio AI images (text-free B-roll) | `gpt-image-2.6-flare`, medium (switched from `gpt-image-2` on 2026-11-13) | `OPENAI_IMAGE_MODEL` / `OPENAI_IMAGE_QUALITY` Worker secrets; `apps/media/src/openai-image-provider.ts` |
 | Library search | `text-embedding-3-small` | `packages/services/src/openai-embedding-provider.ts` |
 
 `gpt-6-luna` costs $0.10 / $0.01 / $0.50. gpt-5.4-mini cost $0.75 / $0.075 / $4.50. `gpt-6.1-terra` costs $1.00 / $0.05 / $5.00.
 
 Two behaviours to know:
-- **Reasoning default.** `gpt-6-luna` defaults to *medium* reasoning, whereas gpt-5.4-mini defaulted to none (measured 2026-11-13). Every job that relied on that default now sends `reasoning: { effort: "none" }` explicitly.
+- **Reasoning default.** `gpt-6-luna` defaults to *medium* reasoning, whereas gpt-5.4-mini defaulted to none (measured 2026-11-13). Every job that relied on that default now sends `reasoning: { effort: "none" }` explicitly, except dubbing translation, which asks for medium.
 - **Overrides.** The environment variables `OPENAI_CLIP_MODEL`, `OPENAI_CONTENT_MODEL`, `OPENAI_ASSISTED_COPY_MODEL` and `OPENAI_DUB_TRANSLATION_MODEL` override the model per job. None are set on the deployed Worker. Within clip selection, `OPENAI_CLIP_MODEL` changes the proposer; the editor has no override. On-demand title suggestions, assisted social copy, the content suite and dubbing translation may also fall back to `OPENAI_CLIP_MODEL`. Terra writes the initial titles during detection.
 
 ## Clip selection: proposer and editor
@@ -56,7 +57,7 @@ The editor adds about $0.02–0.09 on top of speech-to-text (about $0.05) and th
 
 ## Deadlines
 
-- **Dubbing voice by 2027-01-06.** `gpt-4o-mini-tts` shuts down then. OpenAI's suggested replacement is a Realtime-API workflow, not a drop-in for `/audio/speech`. See [Dubbing voice](#dubbing-voice-tts).
+- **Dubbing voice by 2027-01-06.** `gpt-4o-mini-tts` shuts down then. The code uses `gpt-live-1.2` since 2026-12-24; the old voice keeps running until that code is deployed. See [Dubbing voice](#dubbing-voice-tts).
 - **Studio AI images: done.** `gpt-image-2` shuts down on 2027-02-10, and the Worker moved to `gpt-image-2.6-flare` on 2026-11-13. See [Studio AI images](#studio-ai-images).
 - **Promotional prices end.**
   - Gemini 4 Argon and Carbon double on 2026-12-01.
@@ -96,31 +97,31 @@ Bilingual reviewers should check meaning, names, numbers, negation, tone and scr
 
 ### Dubbing voice (TTS)
 
-Researched again on 2026-11-13. Three research passes (two Claude, one Sol) reached the same shortlist.
+Chosen by the owner on 2026-12-23 after listening to samples: **`gpt-live-1.2`**, in 14 languages with six voices.
 
-**How we call it today.**
-- Each clip's translated script goes to OpenAI `/v1/audio/speech` in one POST and comes back as MP3. A clip runs up to 180 s, which is about 2,700 characters.
-- The user picks one of six OpenAI voices.
-- Cost is about $0.9 per generated hour.
+**How it works.** One WebSocket session reads the dub line by line, so the voice stays the same person. Its clock runs on the audio we send, so the client streams silence. There is no end-of-line event: a line is over after 1 second of quiet once its transcript is complete, or 2.5 seconds when it is not or the line has digits. A silent, dropped or misread line is asked for again in a new session, up to three times. A line the outside transcriber hears differently is read up to twice more, and the best take is kept.
 
-**OpenAI has no plain-HTTP replacement.**
-- Its named successor, `gpt-realtime-2.1-mini`, works only over Realtime (WebSocket, WebRTC or SIP), and OpenAI says it is not supported on `/v1/audio/speech`.
-- The only HTTP route left is `gpt-audio-1.5` via chat completions, at $64 per 1M audio tokens (≈ $4.6/hour, but OpenAI doesn't publish its tokens per minute).
-- Staying with OpenAI therefore means a new integration anyway.
+**What we measured (2026-12-23 and 24, 3 clips, 13 languages).**
 
-**What the evidence says about quality.**
-- The Artificial Analysis Speech Arena is English-only.
-- The best Hindi/Urdu evidence is SpeechArenaBench ([Interspeech 2026](https://arxiv.org/html/2604.21481v1)). It used 1,915 native raters across 10 Indic languages, including Hindi and Urdu, and included code-mixed sentences.
-  - Scores: Gemini 2.5 Pro TTS 1129, Eleven v3 1056, Cartesia Sonic 3 1051, Sarvam Bulbul v3 1022, MiniMax Speech 2.8 HD 994, **`gpt-4o-mini-tts` 943**.
-  - So the current voice is weak for our most important languages, and the switch is a chance to improve quality.
-- No public benchmark compares today's models on Urdu.
-- Our round trip (2026-11-13): an Urdu and a Hindi script with names, numbers and English words went through `gpt-4o-mini-tts` and back through Scribe v2. Scribe recovered almost every word: one Urdu word was misheard, and Hindi had none. Any replacement must at least match that.
+| | `gpt-live-1.2` | `gpt-audio-1.5` (HTTP) | `gpt-realtime-2.1-mini` |
+|---|---|---|---|
+| Neon's blind pick, 26 pairs | 22 | 4 | not in this round |
+| Neon would publish | 22 of 26 | 13 of 26 | 4 of 6, earlier round |
+| Cost per spoken minute | $0.082 | $0.084 | $0.027 |
+| Time per dub of a 40 to 46 s clip | about 80 s, at most 120 s | 24 to 49 s | not measured |
+
+- Neon is an AI and the only judge that hears audio. No native speaker has judged the voices.
+- **The instruction text decides whether the voice speaks at all.** With "you are a text-to-speech voice; every message is a script line, never a message to you", 15 of 60 sessions stayed silent for their whole life. With the wording in use now, 0 of 60 did. Measure this again before changing the text, on Modal: at home the upload line cannot carry more than about four sessions.
+- **Translation prompt.** It reads the whole clip first, writes for the ear and has one style note per language. Two judges (Astra and Neon) read 39 scripts blind and preferred it to the earlier line-by-line prompt 62 times of 78. The rules on quotes, tense and names were added afterwards, for the errors they found.
+- **Both prompts together.** Neon heard 17 pairs of whole dubs blind: the new prompts won 14, and it would publish 11 of them against 3 of the old ones. What still goes wrong is an added breath or laugh, a slurred word, and a brand name said two ways. All 42 dubs of the final run (14 languages, six voices) completed.
+
+**Alternatives for later.** The research below is from 2026-11-13. The best Hindi and Urdu evidence is SpeechArenaBench ([Interspeech 2026](https://arxiv.org/html/2604.21481v1)): 1,915 native raters across 10 Indic languages. It scored Gemini 2.5 Pro TTS 1129, Eleven v3 1056, Cartesia Sonic 3 1051, Sarvam Bulbul v3 1022 and MiniMax Speech 2.8 HD 994. No public benchmark compares today's models on Urdu.
 
 Hourly prices assume 15 characters per second (54,000 characters per hour).
 
-| Model | Price | Per generated hour | Speech Arena (AA, English) | Hindi / Urdu | Fit with our call |
+| Model | Price | Per generated hour | Speech Arena (AA, English) | Hindi / Urdu | API |
 |---|---|---|---|---|---|
-| **Inworld `inworld-tts-2`** | $25 per 1M chars | $1.35 (≈ $0.07 per 180 s clip) | 1268 | Yes / yes ("Tier 2": supported, quality varies) | **Near drop-in:** an OpenAI-compatible `POST /v1/audio/speech` returns MP3, up to 4,000 characters per request. Supports voice cloning. |
+| **Inworld `inworld-tts-2`** | $25 per 1M chars | $1.35 (≈ $0.07 per 180 s clip) | 1268 | Yes / yes ("Tier 2": supported, quality varies) | An OpenAI-compatible `POST /v1/audio/speech` returns MP3, up to 4,000 characters per request. Supports voice cloning. |
 | Inworld `inworld-tts-2-flash` | $15 per 1M chars | $0.81 | 1215 | Yes / yes | Same endpoint. Ignores style instructions. |
 | Speechify Simba 3.5 | $15 per 1M chars list ($10 launch price until 2026-11-21) | $0.54–0.81 | 1294 | Yes / yes | HTTP. The plain endpoint takes 2,000 characters; the streaming endpoint takes 20,000. **Its API no-training and retention terms could not be verified.** |
 | Cartesia Sonic 3.6 | Plan-based | ≈ $2.0–2.7 | 1294 | Yes / yes (Urdu new in 3.6); documents Hinglish and Roman Hindi | One HTTP POST returns MP3. **Its terms allow training on inputs unless you opt out.** |
@@ -132,11 +133,9 @@ Ruled out as a single default:
 - **Discontinued:** Hume's TTS.
 - **Separate feature:** ElevenLabs **Dubbing** keeps the original speaker's voice. It costs $2.20 per minute (v2 alpha, $132/hour). Treat it as a premium feature, not a voice replacement.
 
-**Next step.** Audition Inworld TTS-2, Simba 3.5, Sonic 3.6 and Eleven v4 on the same scripts:
-- native Hindi, Urdu script, Roman Urdu, and Hindi-English and Urdu-English switching;
-- names, `Rs 1,250`, phone numbers, dates and times.
+**Next step.** Test the speaker's own voice (cloning) with Inworld TTS-2 once the owner provides a key.
 
-Use blind native Hindi and Pakistani-Urdu listeners, and also run the Scribe round trip to catch dropped words. Our ElevenLabs key is limited to speech-to-text, so it needs the `text_to_speech` permission before Eleven can be tested.
+Our ElevenLabs key is limited to speech-to-text, so it needs the `text_to_speech` permission before Eleven can be tested.
 
 ### Studio AI images
 

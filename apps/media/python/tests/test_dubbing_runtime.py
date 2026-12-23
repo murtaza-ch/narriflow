@@ -42,13 +42,13 @@ class DubbingRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def operation(self,mode,*,fingerprint="a"*64,enforce_runtime=False):
         root=Path(__file__).resolve().parents[4];run_id,dub_id=str(uuid4()),str(uuid4())
         with tempfile.TemporaryDirectory() as temporary:
-            directory=Path(temporary);audio=directory/'speech.mp3'
-            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=frequency=440:duration=1.5','-c:a','libmp3lame',str(audio)],check=True,capture_output=True,timeout=10)
-            audio_bytes=audio.read_bytes();starts=[];calls=[];posts=[];objects={};commits=[]
+            directory=Path(temporary);audio=directory/'speech.pcm'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=frequency=440:sample_rate=24000:duration=1.5','-f','s16le','-ac','1',str(audio)],check=True,capture_output=True,timeout=10)
+            audio_bytes=audio.read_bytes();starts=[];calls=[];posts=[];heard=[];objects={};commits=[]
             segments=[{'startSec':0,'endSec':1,'text':'Too long once spoken'}] if mode=='unfit' else [{'startSec':0,'endSec':2.5,'text':'First sentence'},{'startSec':3,'endSec':5.5,'text':'Second sentence'}]
             request={'version':1,'kind':'dubbing_request','dubId':dub_id,'workflowRunId':run_id,'projectId':str(uuid4()),'workspaceId':str(uuid4()),'actorUserId':str(uuid4()),'clipId':str(uuid4()),
                 'editorRevision':1,'sourceRevision':1,'segments':segments,'editedDurationSec':1 if mode=='unfit' else 6,
-                'sourceLanguageCode':'en','targetLanguageCode':'es','voice':'marin','aspectRatio':'9:16','provider':'openai','model':'gpt-4o-mini-tts','translationModel':'gpt-6-luna'}
+                'sourceLanguageCode':'en','targetLanguageCode':'es','voice':'marin','aspectRatio':'9:16','provider':'openai','model':'gpt-live-1.2','translationModel':'gpt-6-luna'}
             raw={'version':1,'kind':'dub_mix','request':request,'toolchainFingerprint':fingerprint}
             encoded=subprocess.run(['bun','-e',"import {readFileSync} from 'node:fs';import {frozenDubbingRequestHash} from './packages/services/src/dubbing-policy.ts';import {dubbingInputBinding} from './packages/services/src/dubbing-input.ts';let v=JSON.parse(readFileSync(0,'utf8'));v.requestHash=await frozenDubbingRequestHash(v.request);console.log(JSON.stringify({...v,bindingHash:await dubbingInputBinding(v)}));"],input=json.dumps(raw).encode(),capture_output=True,check=True,cwd=root,timeout=10)
             command=json.loads(encoded.stdout);expires=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat().replace('+00:00','Z')
@@ -61,19 +61,24 @@ class DubbingRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     self.close_connection=True
                     assert self.headers.get('Authorization')=='Bearer dedicated-fixture-key'
                     assert starts and 'read-disposition' in [action for action,_ in calls]
-                    body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                    posts.append(self.path)
-                    if self.path=='/v1/responses':
-                        assert body['model']=='gpt-6-luna';assert commits[-1]=='translation_intent';assert body['text']['format']['strict'] is True
-                        lines=json.loads(body['input'][1]['content'].split('LINES:\n')[1]);assert [line['id'] for line in lines]==list(range(1,len(segments)+1))
-                        content=json.dumps({'id':'resp_controlled','output_text':json.dumps({'segments':[{'id':line['id'],'text':f"Linea {line['id']}"} for line in lines]})}).encode();mime='application/json'
+                    raw=self.rfile.read(int(self.headers['Content-Length']))
+                    if self.path=='/v1/audio/transcriptions':
+                        heard.append(raw);content=json.dumps({'text':raw.split(b'name="prompt"\r\n\r\n')[1].split(b'\r\n')[0].decode()}).encode();mime='application/json'
                     else:
-                        assert self.path=='/v1/audio/speech';assert body['input']==f"Linea {len([path for path in posts if path=='/v1/audio/speech'])}";assert commits[-1] in {'speech_intent'}
-                        content=audio_bytes;mime='audio/mpeg'
+                        body=json.loads(raw);posts.append(self.path)
+                        if self.path=='/v1/responses':
+                            assert body['model']=='gpt-6-luna';assert commits[-1]=='translation_intent';assert body['text']['format']['strict'] is True
+                            lines=json.loads(body['input'][1]['content'].split('LINES:\n')[1]);assert [line['id'] for line in lines]==list(range(1,len(segments)+1))
+                            content=json.dumps({'id':'resp_controlled','output_text':json.dumps({'segments':[{'id':line['id'],'text':f"Linea {line['id']}",'speech':f"Linea {line['id']}"} for line in lines]})}).encode();mime='application/json'
+                        else:
+                            assert self.path=='/voice';assert commits[-1]=='speech_intent'
+                            # An unfit line is asked for a second time, at the brisk pace.
+                            assert body['line']==('Linea 1' if mode=='unfit' else f"Linea {posts.count('/voice')}")
+                            content=audio_bytes;mime='application/octet-stream'
                     self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(content)));self.end_headers();self.wfile.write(content)
             provider=ThreadingHTTPServer(('127.0.0.1',0),Provider);provider.daemon_threads=True;thread=threading.Thread(target=provider.serve_forever,daemon=True);thread.start()
             cli=directory/'controlled.ts'
-            cli.write_text("import {runDubbingCli} from "+json.dumps(str(root/'apps/media/src/dubbing-cli.ts'))+";\nif(process.env.DATABASE_URL||process.env.REDIS_URL||process.env.R2_SECRET_ACCESS_KEY||process.env.EXECUTOR_CONTROL_KEYS_JSON||process.env.DATA_ENCRYPTION_KEY||process.env.MODAL_TOKEN_SECRET||process.env.HTTP_PROXY)throw Error('unsanitized_environment');\nawait runDubbingCli((url,options)=>fetch(new URL(new URL(url).pathname,"+json.dumps(f'http://127.0.0.1:{provider.server_address[1]}')+"),{method:'POST',headers:options.headers,body:String(options.body),signal:options.signal}));\n")
+            cli.write_text("import {runDubbingCli} from "+json.dumps(str(root/'apps/media/src/dubbing-cli.ts'))+";\nif(process.env.DATABASE_URL||process.env.REDIS_URL||process.env.R2_SECRET_ACCESS_KEY||process.env.EXECUTOR_CONTROL_KEYS_JSON||process.env.DATA_ENCRYPTION_KEY||process.env.MODAL_TOKEN_SECRET||process.env.HTTP_PROXY)throw Error('unsanitized_environment');\nconst provider="+json.dumps(f'http://127.0.0.1:{provider.server_address[1]}')+";\nawait runDubbingCli({providerRequest:(url,options)=>fetch(new URL(new URL(url).pathname,provider),{method:'POST',headers:options.headers,body:options.body,signal:options.signal}),\n openVoice:async(session,options)=>({close:async()=>{},read:async(prompt,line)=>{const response=await fetch(new URL('/voice',provider),{method:'POST',headers:{Authorization:`Bearer ${options.apiKey}`},body:JSON.stringify({session,prompt,line})});if(!response.ok)return{outcome:'lost'};return{outcome:'read',pcm:Buffer.from(await response.arrayBuffer()),transcript:line};}})});\n")
             class Session:
                 fence={'reference':{'subject':{'kind':'workflow_run','id':run_id},'inputHash':'b'*64},'attemptToken':str(uuid4()),'owner':str(uuid4())}
                 remaining_seconds=120
@@ -135,9 +140,10 @@ class DubbingRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(posts,[])
                     if mode=='lost_start':self.assertEqual(commits,[]);self.assertFalse(any(action=='source-read' for action,_ in calls))
                 else:
-                    speech=['/v1/audio/speech']*len(segments)
+                    speech=['/voice']*(2 if mode=='unfit' else len(segments))
                     self.assertEqual(posts,['/v1/responses']+speech)
-                    # A fresh authority read precedes every POST, and control calls never overlap their POST.
+                    # A fresh authority read precedes the translation and every reading; the transcriber hears every take.
+                    self.assertEqual(len(heard),len(speech));self.assertTrue(all(b'name="model"' in take and b'RIFF' in take for take in heard))
                     self.assertEqual(sum(1 for action,_ in calls if action=='read-disposition'),len(posts))
                     final=json.loads(objects[next(identity for identity,stage in output_stage.items() if stage=='final_result')])
                     if mode=='unfit':

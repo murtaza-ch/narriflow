@@ -46,14 +46,14 @@ export async function startDubbingTestExecution(database: PrismaClient, runId: s
     command: (action: string, fields: Record<string, unknown> = {}) => send({ action, fence, ...fields }),
     translationIntent: () => commit("translation_intent", { bodySha256: hash(JSON.stringify(dubTranslationRequestBody(request))) }),
     async complete() {
-      const current = await database.clipDub.findUniqueOrThrow({ where: { id: dub.id } }), texts = request.segments.map(segment => `Traducido: ${segment.text}`);
+      const current = await database.clipDub.findUniqueOrThrow({ where: { id: dub.id } }), lines = request.segments.map(segment => ({ text: `Traducido: ${segment.text}`, speech: `Traducido: ${segment.text}` }));
       if (!current.translationResultArtifactId) {
         if (!current.translationIntentArtifactId) await commit("translation_intent", { bodySha256: hash(JSON.stringify(dubTranslationRequestBody(request))) });
-        await commit("translation_result", { segments: texts, providerRequestId: "resp_fixture" });
+        await commit("translation_result", { segments: lines, providerRequestId: "resp_fixture" });
       }
-      if (!current.speechIntentArtifactId) await commit("speech_intent", { bodySha256: await dubSpeechIntentHash(request, texts) });
+      if (!current.speechIntentArtifactId) await commit("speech_intent", { bodySha256: await dubSpeechIntentHash(request, lines) });
       if (!current.timingArtifactId) await commit("timing", { segments: request.segments.map((segment, index) => ({ startSec: segment.startSec, endSec: segment.endSec, tempo: 1,
-        words: [{ text: texts[index], spaceBefore: false, startSec: segment.startSec, endSec: segment.endSec }] })) });
+        words: [{ text: lines[index]!.text, spaceBefore: false, startSec: segment.startSec, endSec: segment.endSec }] })) });
       if (!current.audioArtifactId) {
         const bindingHash = await dubbingArtifactBindingHash(dub.requestHash!, "audio"), output = outputs.find(output => output.bindingHash === bindingHash);
         if (!output) throw Error("Missing Dub audio output");

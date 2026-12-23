@@ -43,7 +43,7 @@ export const FAQS = [
   },
   {
     q: "Which languages does it understand?",
-    a: "Transcription covers more than 100 languages, and captions follow the language you recorded in. Pro adds voiceover dubbing so a clip can reach viewers in another language.",
+    a: "Transcription covers more than 100 languages, and captions follow the language you recorded in. Pro adds voiceover dubbing into 14 languages, so a clip can reach viewers who speak another one.",
   },
   {
     q: "Where can I publish?",

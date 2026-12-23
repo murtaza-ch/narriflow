@@ -300,7 +300,7 @@ dbDescribe("Vizard expansion PostgreSQL contracts", () => {
 				byteLength: raw?.length ?? 4096, etag: raw ? '"proof"' : '"audio"',
 				sha256: raw ? hash(raw) : "c".repeat(64) } });
 		};
-		const translated = ["Una apertura fuerte"];
+		const translated = [{ text: "Una apertura fuerte", speech: "Una apertura fuerte" }];
 		await publish("translation_intent", { bodySha256: hash(JSON.stringify(dubTranslationRequestBody(frozen))) });
 		await publish("translation_result", { segments: translated, providerRequestId: "resp_fixture" });
 		await publish("speech_intent", { bodySha256: await dubSpeechIntentHash(frozen, translated) });

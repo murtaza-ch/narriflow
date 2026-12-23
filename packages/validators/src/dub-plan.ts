@@ -7,6 +7,7 @@ import {
   sourceWordToEdited,
 } from "./edit-ranges";
 import type { EditorDocument } from "./editor-document";
+import { isHesitationToken } from "./speech-cleanup-rules";
 import { joinTranscriptWords } from "./text-script";
 import { splitUtterancesIntoSentences } from "./utterance-split";
 
@@ -70,10 +71,12 @@ function joinSegments(first: RawSegment, second: RawSegment): RawSegment {
 
 /**
  * The sentences a dub voices, placed on the clip's edited timeline (source time
- * after `deletedRanges`, before inserted scene blocks). A word is dubbed
- * exactly when the clip's captions show it: `sourceWordToEdited` is non-null.
+ * after `deletedRanges`, before inserted scene blocks). A word is dubbed when
+ * the clip's captions show it (`sourceWordToEdited` is non-null), except in a
+ * sentence of nothing but hesitations ("Um..."): there is nothing to translate,
+ * and the voice would read the sound out.
  */
-export function planDubSegments(document: DubPlanDocument): DubPlanResult {
+export function planDubSegments(document: DubPlanDocument, sourceLanguageCode: string | null): DubPlanResult {
   const window = { startSec: document.clipStartSec, endSec: document.clipEndSec };
   const { map, editedDurationSec } = buildClipCutPlan(document.deletedRanges, window);
   const raw: RawSegment[] = [];
@@ -86,7 +89,7 @@ export function planDubSegments(document: DubPlanDocument): DubPlanResult {
       });
       // Punctuation that would open a segment belongs to nothing spoken.
       while (kept.length > 0 && !hasLetterOrDigit(kept[0]!.word.word)) kept.shift();
-      if (kept.length === 0) continue;
+      if (kept.every(({ word }) => !hasLetterOrDigit(word.word) || isHesitationToken(word.word, sourceLanguageCode))) continue;
       raw.push({
         startSec: kept[0]!.range.startSec,
         endSec: kept[kept.length - 1]!.range.endSec,
@@ -105,6 +108,7 @@ export function planDubSegments(document: DubPlanDocument): DubPlanResult {
     const startSec = Math.max(sentence.startSec, window.startSec);
     const endSec = Math.min(sentence.endSec, window.endSec);
     const text = sentence.text.trim();
+    if (text && text.split(/\s+/).every((word) => isHesitationToken(word, sourceLanguageCode))) continue;
     if (endSec <= startSec) {
       const point = sourcePointToEdited(map, startSec);
       if (point !== null && text) {

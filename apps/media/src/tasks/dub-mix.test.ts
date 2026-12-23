@@ -6,20 +6,21 @@ import {
   DUB_TRIM_FILTER,
   DUBBING_FFMPEG_TIMEOUT_MS,
   dubClipFilter,
+  dubGainDb,
   mixDubAudio,
   trimDubClip,
 } from "./dub-mix";
 
 describe("trimDubClip", () => {
-  test("builds the silenceremove/areverse chain into mono 24 kHz pcm_s16le", () => {
-    const args = buildTrimDubClipArgs({ inputPath: "in.mp3", outputPath: "out.wav" });
+  test("levels a line, then trims its edges into mono 24 kHz pcm_s16le", () => {
+    const args = buildTrimDubClipArgs({ inputPath: "in.mp3", outputPath: "out.wav", gainDb: 6.504 });
     expect(args).toEqual([
       "-y",
       "-i",
       "in.mp3",
       "-vn",
       "-af",
-      "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse",
+      "volume=6.50dB,alimiter=limit=0.84:level=false,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.05,areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.05,areverse",
       "-ac",
       "1",
       "-ar",
@@ -32,7 +33,7 @@ describe("trimDubClip", () => {
   });
 
   test("localOnly restricts protocols before the input", () => {
-    const args = buildTrimDubClipArgs({ inputPath: "in.mp3", outputPath: "out.wav", localOnly: true });
+    const args = buildTrimDubClipArgs({ inputPath: "in.mp3", outputPath: "out.wav", gainDb: 0, localOnly: true });
     expect(args.slice(0, 4)).toEqual(["-y", "-protocol_whitelist", "file,pipe", "-i"]);
   });
 
@@ -40,15 +41,36 @@ describe("trimDubClip", () => {
     const calls: unknown[] = [];
     const workerProcess = { execute: async (request: unknown) => void calls.push(request) } as unknown as WorkerProcessModule;
     const signal = new AbortController().signal;
-    await trimDubClip({ workerProcess, signal, inputPath: "a.mp3", outputPath: "a.wav", localOnly: true });
+    await trimDubClip({ workerProcess, signal, inputPath: "a.mp3", outputPath: "a.wav", gainDb: 3, localOnly: true });
     expect(calls).toEqual([
       {
         command: "ffmpeg",
-        args: buildTrimDubClipArgs({ inputPath: "a.mp3", outputPath: "a.wav", localOnly: true }),
+        args: buildTrimDubClipArgs({ inputPath: "a.mp3", outputPath: "a.wav", gainDb: 3, localOnly: true }),
         signal,
         deadlineMs: DUBBING_FFMPEG_TIMEOUT_MS,
       },
     ]);
+  });
+});
+
+describe("dubGainDb", () => {
+  const RATE = 24_000;
+  const wave = (seconds: number, peak: number) => {
+    const pcm = Buffer.alloc(seconds * RATE * 2);
+    for (let at = 0; at < seconds * RATE; at++) pcm.writeInt16LE(Math.round(Math.sin(at * 0.1) * peak * 32_767), at * 2);
+    return pcm;
+  };
+
+  test("a quiet and a loud take end at the same level, whatever pauses they have", () => {
+    // A sine's level is 3 dB under its peak.
+    expect(dubGainDb(wave(1, 0.1))).toBeCloseTo(6, 1);
+    expect(dubGainDb(wave(1, 0.5))).toBeCloseTo(-8, 1);
+    expect(dubGainDb(Buffer.concat([wave(1, 0.001), wave(1, 0.1), Buffer.alloc(RATE * 4)]))).toBeCloseTo(6, 1);
+  });
+
+  test("silence is left alone and the gain is bounded", () => {
+    expect(dubGainDb(Buffer.alloc(RATE))).toBe(0);expect(dubGainDb(Buffer.alloc(0))).toBe(0);
+    expect(dubGainDb(wave(1, 0.002))).toBe(20);
   });
 });
 

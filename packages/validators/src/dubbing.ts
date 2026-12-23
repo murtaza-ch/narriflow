@@ -9,13 +9,41 @@ export const dubStatusSchema = z.enum([
   "unknown",
 ]);
 
-export const dubVoiceSchema = z
-  .string()
-  .trim()
-  .min(2)
-  .max(32)
-  .regex(/^[a-z][a-z0-9_-]*$/i);
+/** The languages a dub can be made in, in the order the app lists them. What the
+ *  translation and the voice are told about each one: `dubbing-policy.ts`. */
+export const DUB_LANGUAGES = [
+  { code: "es", label: "Spanish (Latin America)" },
+  { code: "fr", label: "French" },
+  { code: "de", label: "German" },
+  { code: "pt", label: "Portuguese (Brazil)" },
+  { code: "it", label: "Italian" },
+  { code: "hi", label: "Hindi" },
+  { code: "ur", label: "Urdu" },
+  { code: "ar", label: "Arabic" },
+  { code: "ja", label: "Japanese" },
+  { code: "ko", label: "Korean" },
+  { code: "id", label: "Indonesian" },
+  { code: "tr", label: "Turkish" },
+  { code: "ru", label: "Russian" },
+  { code: "en", label: "English" },
+] as const;
+export type DubTargetLanguage = (typeof DUB_LANGUAGES)[number]["code"];
+export const dubTargetLanguageSchema = z.enum(DUB_LANGUAGES.map((language) => language.code));
 
+/** The voice's gender is shown and also decides the translation's grammar
+ *  ("estoy cansada" / "estoy cansado"). */
+export const DUB_VOICES = [
+  { id: "marin", label: "Marin", gender: "female" },
+  { id: "coral", label: "Coral", gender: "female" },
+  { id: "shimmer", label: "Shimmer", gender: "female" },
+  { id: "cedar", label: "Cedar", gender: "male" },
+  { id: "ash", label: "Ash", gender: "male" },
+  { id: "echo", label: "Echo", gender: "male" },
+] as const;
+export type DubVoice = (typeof DUB_VOICES)[number]["id"];
+export const dubVoiceSchema = z.enum(DUB_VOICES.map((voice) => voice.id));
+
+/** Any language a transcript can be in: what a dub is made from. */
 export const dubLanguageCodeSchema = z
   .string()
   .trim()
@@ -35,7 +63,7 @@ export const dubVideoSchema = z.object({
 export const requestClipDubSchema = z.object({
   clipId: z.string().uuid(),
   aspectRatio: clipAspectRatioSchema.default("9:16"),
-  targetLanguageCode: dubLanguageCodeSchema,
+  targetLanguageCode: dubTargetLanguageSchema,
   voice: dubVoiceSchema.default("marin"),
 });
 
@@ -44,8 +72,8 @@ export const clipDubSnapshotSchema = z.object({
   projectId: z.string().uuid(),
   clipId: z.string().uuid(),
   aspectRatio: clipAspectRatioSchema,
-  targetLanguageCode: z.string(),
-  voice: z.string(),
+  targetLanguageCode: dubTargetLanguageSchema,
+  voice: dubVoiceSchema,
   provider: z.string(),
   model: z.string(),
   status: dubStatusSchema,

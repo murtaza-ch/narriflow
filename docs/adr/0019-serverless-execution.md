@@ -134,10 +134,16 @@ Jobs outside the Project event log reach open pages as Workspace notices, backed
 
 Publication wakeups bind the exact post schedule revision. Waking rechecks frozen export, editor, account, grant, cancellation and same-attempt provider identity. Pending or unknown acceptance reconciles that operation; unrecoverable unknown becomes Needs attention. It never blindly creates another post. Completion Callback and Webhook Subscription dispatches use the guarded `outbound_delivery` function. Each subscription advances its own cursor only after 2xx. Terminal transitions, Finishing, quota effects and follow-up admission remain transaction-owned.
 
-Dubbing records a paid provider intent before its one provider POST. An intent
+Dubbing records a paid provider intent before the work it covers. An intent
 without a sealed result has status `unknown`, shown as "Dubbing outcome needs
 review". Its quota reservation stays counted. The same frozen tuple cannot
-automatically create another paid request. A deliberately repeated known failed
+automatically create another paid request. The translation is one POST and is
+never sent twice. The spoken part is one intent that seals the voice session,
+every line at both paces and how often a line may be read again (amended
+2026-12-24). The voice is billed by the second of an open session, so a silent,
+dropped or misread line is over and already paid, never pending. The same
+attempt may therefore read it again within those sealed limits, after a fresh
+authority check before every reading. A deliberately repeated known failed
 request receives a new Clip Dub and reservation, preserving prior accounting and
 attempt history. The accepted Workflow Run remains the only execution owner.
 

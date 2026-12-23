@@ -30,8 +30,9 @@ function plan(
   transcriptSlice: TranscriptUtterance[],
   deletedRanges: { startSec: number; endSec: number }[] = [],
   clip = { clipStartSec: 0, clipEndSec: 30 },
+  sourceLanguageCode: string | null = "en",
 ) {
-  return planDubSegments({ ...clip, deletedRanges, transcriptSlice });
+  return planDubSegments({ ...clip, deletedRanges, transcriptSlice }, sourceLanguageCode);
 }
 
 function planned(result: ReturnType<typeof plan>) {
@@ -62,6 +63,19 @@ describe("planDubSegments", () => {
       { startSec: 1, endSec: 2.5, text: "Alpha beta." },
       { startSec: 4, endSec: 5.5, text: "Gamma delta." },
     ]);
+  });
+
+  test("a sentence of nothing but hesitations is not voiced; one inside a sentence stays for the translation", () => {
+    const words = [
+      sentence([["Um...", 1, 1.6]], 0),
+      sentence([["Um,", 5, 5.3], ["so", 5.3, 5.6], ["this", 5.6, 6], ["works.", 6, 6.8]], 1),
+    ];
+    expect(planned(plan(words)).segments).toEqual([{ startSec: 5, endSec: 6.8, text: "Um, so this works." }]);
+    // "um" is a word in German, and an unknown language has no hesitation list.
+    for (const language of ["de", null]) {
+      expect(planned(plan(words, [], undefined, language)).segments.map(({ text }) => text)).toEqual(["Um...", "Um, so this works."]);
+    }
+    expect(plan([sentence([["Uh,", 1, 1.4], ["um...", 1.4, 2]])])).toEqual({ kind: "refused", code: "dub_transcript_empty" });
   });
 
   test("filler cuts inside a sentence drop exactly the words captions drop", () => {
@@ -131,6 +145,10 @@ describe("planDubSegments", () => {
   });
 
   describe("untimed utterances", () => {
+    test("one that is only a hesitation is not voiced", () => {
+      expect(planned(plan([untimed("Um... uh", 1, 2), untimed("Um, this works.", 5, 7, 1)])).segments.map(({ text }) => text)).toEqual(["Um, this works."]);
+    });
+
     test("fully kept becomes one segment on the edited timeline", () => {
       const result = planned(plan([untimed("No timing here", 10, 12.5)], [{ startSec: 2, endSec: 4 }]));
       expect(result.segments).toEqual([{ startSec: 8, endSec: 10.5, text: "No timing here" }]);

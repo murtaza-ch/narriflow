@@ -13,7 +13,7 @@ async function prepare(stage: "translation_intent" | "translation_result", maxBy
   const attemptToken = randomUUID(), owner = randomUUID(), artifactId = randomUUID(), bindingHash = "a".repeat(64);
   const reference = { dispatchId: randomUUID(), deploymentEpoch: 1, generation: 1, kind: "modal_execution", subject: { kind: "workflow_run", id: randomUUID() }, inputHash: "b".repeat(64) } as const;
   const value = { version: 1, kind: "dubbing_checkpoint", stage, dubId: randomUUID(), requestHash: "c".repeat(64),
-    ...(stage === "translation_intent" ? { bodySha256: "d".repeat(64) } : { segments: Array.from({ length: Math.ceil(textLength / 10_000) }, () => "e".repeat(10_000)), providerRequestId: "resp_offline" }) };
+    ...(stage === "translation_intent" ? { bodySha256: "d".repeat(64) } : { segments: Array.from({ length: Math.ceil(textLength / 10_000) }, () => ({ text: "e".repeat(5_000), speech: "e".repeat(5_000) })), providerRequestId: "resp_offline" }) };
   const bytes = new TextEncoder().encode(JSON.stringify(value)), digest = createHash("sha256").update(bytes).digest(), sha256 = digest.toString("hex");
   const assignment = { id: artifactId, attemptToken, owner, role: "probe", bindingHash, contentType: "application/json", maxBytes: BigInt(maxBytes), storageKey: `execution/1/${attemptToken}/${owner}/${artifactId}`, committedAt: null,
     uploadByteLength: BigInt(bytes.length), checksumSha256: sha256, sourceEtag: null };

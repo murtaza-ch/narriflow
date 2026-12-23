@@ -2,13 +2,15 @@ import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { dubbingCheckpointSchema, dubbingExecutionInputSchema, type DubbingCheckpoint } from "@narriflow/validators/dubbing-execution";
+import { dubbingCheckpointSchema, dubbingExecutionInputSchema, type DubbingCheckpoint, type DubLine } from "@narriflow/validators/dubbing-execution";
 import { encodeDubbingInput } from "@narriflow/services/dubbing-input";
-import { DUBBING_STAGE_OUTPUTS, dubSpeechRequestBody, dubTranslationRequestBody, shouldTranslateDub, type DubbingArtifactStage } from "@narriflow/services/dubbing-policy";
+import { DUBBING_STAGE_OUTPUTS, dubLineSlots, dubSpeechIntent, dubTranslationRequestBody, shouldTranslateDub, untranslatedDubLines, type DubbingArtifactStage, type DubPace } from "@narriflow/services/dubbing-policy";
 import { productionWorkerProcessModule } from "./worker-process";
-import { mixDubAudio, probeDubbedMediaDuration, trimDubClip } from "./tasks/dub-mix";
+import { dubGainDb, dubWav, mixDubAudio, probeDubbedMediaDuration, trimDubClip } from "./tasks/dub-mix";
 import { dubCaptionWords, placeDubSegments } from "./tasks/dub-placement";
-import { submitDubSpeech, submitDubTranslation, type DubProviderRequest } from "./dubbing-provider";
+import { dubHearingFaults, dubReadingMatches } from "./tasks/dub-reading";
+import { submitDubTranslation, transcribeDubTake, type DubProviderFailure, type DubProviderRequest } from "./dubbing-provider";
+import { openDubVoice, type DubVoice, type OpenDubVoice } from "./dubbing-voice";
 
 type Request = { operation: "authority" } | { operation: "download"; sourceName: string; path: string; maxBytes: number }
   | { operation: "checkpoint"; stage: "translation_intent" | "translation_result" | "speech_intent" | "timing" | "final_result"; path: string }
@@ -19,16 +21,22 @@ export interface DubbingNativeOptions {
   request(command: Request): Promise<unknown>;
   /** Trusted transport injection for provider HTTP gates. A command cannot set an endpoint. */
   providerRequest?: DubProviderRequest;
+  /** The same for the voice session. */
+  openVoice?: OpenDubVoice;
 }
+/** One reading of one line. `faults` settles when the outside transcriber has listened to it; 0 is a good take. */
+type Take = { outcome: "spoken"; path: string; naturalSec: number; faults: Promise<number> };
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const SOURCE_NAMES = ["translation_result", "dub_timing", "dub_audio"];
 function errorCode(error: unknown) {
   return error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[a-z][a-z0-9_]{0,99}$/.test(error.code) ? error.code : "dub_audio_invalid";
 }
 
-/** A paid stage requires its sealed intent and a fresh authority response before every POST.
- * Historical sealed results are read once and never cause a new provider POST. */
-export async function executeDubbing(raw: unknown, options: DubbingNativeOptions): Promise<{ outcome: "completed" | "rejected" | "unknown" | "unfit" }> {
+/** A paid stage requires its sealed intent, and a fresh authority response before the translation POST and before
+ * every line the voice reads. Historical sealed results are read once and never cause new provider work.
+ * The translation is never asked for twice. A line may be, within the attempts its intent sealed: the voice is
+ * billed by the second, so a silent, misread or dropped reading is over and paid, never pending. */
+export async function executeDubbing(raw: unknown, options: DubbingNativeOptions): Promise<{ outcome: "completed" | "rejected" | "unknown" | "unfit" | "unread" }> {
   const input = dubbingExecutionInputSchema.parse(raw);await encodeDubbingInput(input);
   const work = await realpath(options.work), request = input.request;
   if ((await lstat(options.work)).isSymbolicLink() || new Set(options.stages).size !== options.stages.length || !options.stages.includes("final_result") ||
@@ -78,52 +86,107 @@ export async function executeDubbing(raw: unknown, options: DubbingNativeOptions
     return completed(audioPath);
   }
 
-  let texts: string[];
-  if (options.sourceNames.includes("translation_result")) texts = (await recovered("translation_result", "translation_result")).segments;
+  let lines: DubLine[];
+  if (options.sourceNames.includes("translation_result")) lines = (await recovered("translation_result", "translation_result")).segments;
   else if (shouldTranslateDub(request.sourceLanguageCode, request.targetLanguageCode)) {
     const body = dubTranslationRequestBody(request);await intent("translation_intent", body);await authority();
     const result = await submitDubTranslation(body, request.segments, { apiKey: options.apiKey!, signal: options.signal, request: options.providerRequest });
     if (result.outcome !== "completed") return failed("translation", result);
-    texts = result.segments;await checkpoint({ ...identity, stage: "translation_result", segments: texts, providerRequestId: result.providerRequestId });
-  } else { texts = request.segments.map(segment => segment.text);await checkpoint({ ...identity, stage: "translation_result", segments: texts, providerRequestId: null }); }
+    lines = result.segments;await checkpoint({ ...identity, stage: "translation_result", segments: lines, providerRequestId: result.providerRequestId });
+  } else { lines = untranslatedDubLines(request);await checkpoint({ ...identity, stage: "translation_result", segments: lines, providerRequestId: null }); }
 
-  // One intent covers every body. Calls are strictly sequential, each behind a fresh authority,
-  // and the first failure ends the batch: a refusal settles rejected, anything else unknown.
-  const bodies = texts.map(text => dubSpeechRequestBody(request, text));
-  await intent("speech_intent", bodies);
-  const clips: string[] = [];
-  for (const [index, body] of bodies.entries()) {
-    await authority();
-    const path = join(work, `speech-${index}.mp3`), result = await submitDubSpeech(body, path, { apiKey: options.apiKey!, signal: options.signal, request: options.providerRequest });
-    if (result.outcome !== "completed") return failed("speech", result);
-    clips.push(path);
-  }
+  // One intent covers every line at both paces. Lines are read strictly in order in one voice session.
+  const speech = dubSpeechIntent(request, lines);
+  await intent("speech_intent", speech);
+  const provider = { apiKey: options.apiKey!, signal: options.signal, request: options.providerRequest };
+  let voice: DubVoice | null = null, takes = 0;
+  const endVoice = async () => { const open = voice;voice = null;await open?.close(); };
+  const warn = (message: string, fields: object) => console.warn(JSON.stringify({ level: "warn", message, ...fields }));
 
-  const trimmed: string[] = [], naturalSec: number[] = [];
-  try {
-    for (const [index, clip] of clips.entries()) {
-      const path = join(work, `trim-${index}.wav`);
-      await trimDubClip({ workerProcess: productionWorkerProcessModule, signal: options.signal, inputPath: clip, outputPath: path, localOnly: true });
-      const natural = await probeDubbedMediaDuration(productionWorkerProcessModule, options.signal, path, true);
-      if (natural === null || !Number.isFinite(natural) || natural <= 0) throw Object.assign(Error("dub_clip_empty"), { code: "dub_clip_empty" });
-      trimmed.push(path);naturalSec.push(natural);
+  const read = async (index: number, pace: DubPace, attempts = speech.attempts): Promise<DubProviderFailure | { outcome: "unread" } | Take> => {
+    let failure: DubProviderFailure | { outcome: "unread" } = { outcome: "unread" };
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      await authority();
+      if (!voice) {
+        const opened = await (options.openVoice ?? openDubVoice)(speech.session, provider);
+        options.signal.throwIfAborted();
+        if ("outcome" in opened) { if (opened.outcome === "rejected") return opened;failure = opened;continue; }
+        voice = opened;
+      }
+      const reading = await voice.read(speech.lines[index]![pace], lines[index]!.speech);
+      options.signal.throwIfAborted();
+      if (reading.outcome !== "read" || !dubReadingMatches(lines[index]!.speech, reading.transcript)) {
+        failure = reading.outcome === "lost" ? { outcome: "unknown" } : { outcome: "unread" };
+        warn("dubbing_line_misread", { segmentIndex: index, pace, attempt, reason: reading.outcome === "read" ? "words" : reading.outcome });
+        await endVoice();continue;
+      }
+      try {
+        const name = `${takes++}`, spoken = join(work, `speech-${name}.wav`), path = join(work, `trim-${name}.wav`);
+        await writeFile(spoken, dubWav(reading.pcm), { flag: "wx", mode: 0o600, signal: options.signal });
+        await trimDubClip({ workerProcess: productionWorkerProcessModule, signal: options.signal, inputPath: spoken, outputPath: path, gainDb: dubGainDb(reading.pcm), localOnly: true });
+        const naturalSec = await probeDubbedMediaDuration(productionWorkerProcessModule, options.signal, path, true);
+        if (naturalSec === null || !Number.isFinite(naturalSec) || naturalSec <= 0) throw Object.assign(Error("dub_clip_empty"), { code: "dub_clip_empty" });
+        // Under the same authority as the reading it checks, while the voice goes on to the next line.
+        const faults = transcribeDubTake(await readFile(path), lines[index]!.speech, speech.listener, provider)
+          .then(heard => heard === null ? 0 : dubHearingFaults(lines[index]!.speech, heard));
+        return { outcome: "spoken", path, naturalSec, faults };
+      } catch (error) {
+        options.signal.throwIfAborted();warn("dubbing_audio_inspection_unconfirmed", { errorCode: errorCode(error) });
+        return { outcome: "unknown" };
+      }
     }
-  } catch (error) {
-    options.signal.throwIfAborted();
-    console.warn(JSON.stringify({ level: "warn", message: "dubbing_audio_inspection_unconfirmed", errorCode: errorCode(error) }));
-    return failed("speech", { outcome: "unknown" });
-  }
+    return failure;
+  };
+  /** Reads a line again while the transcriber hears something else, and keeps the take it faults least. Every take here
+   * passed the voice's own transcript, so a retake that cannot be made never costs the dub. */
+  const settled = async (index: number, pace: DubPace, first: Take): Promise<Take> => {
+    let best = first;
+    for (let retake = 0; retake < speech.retakes && await best.faults > 0; retake++) {
+      warn("dubbing_line_misheard", { segmentIndex: index, pace, retake });
+      const next = await read(index, pace, 1);
+      if (next.outcome !== "spoken") continue;
+      const before = await best.faults, after = await next.faults;
+      // The same score twice is how the transcriber spells a name, not a slip of the voice.
+      if (after === before) break;
+      if (after < before) best = next;
+    }
+    return best;
+  };
 
-  const placement = placeDubSegments({ editedDurationSec: request.editedDurationSec, segments: request.segments.map((segment, index) => ({ startSec: segment.startSec, naturalSec: naturalSec[index]! })) });
+  const clips: Take[] = [];
+  const place = () => placeDubSegments({ editedDurationSec: request.editedDurationSec, segments: request.segments.map((segment, index) => ({ startSec: segment.startSec, naturalSec: clips[index]!.naturalSec })) });
+  let placement: ReturnType<typeof place>;
+  try {
+    for (const index of lines.keys()) {
+      const take = await read(index, "normal");
+      if (take.outcome === "unread") { await checkpoint({ ...identity, stage: "final_result", outcome: "unread", segmentIndex: index });return { outcome: "unread" }; }
+      if (take.outcome !== "spoken") return failed("speech", take);
+      clips.push(take);
+    }
+    for (const index of lines.keys()) clips[index] = await settled(index, "normal", clips[index]!);
+    placement = place();
+    if (placement.kind === "unfit") {
+      // Lines longer than their own time are read again at a brisk pace; the wording never changes.
+      for (const [index, slotSec] of dubLineSlots(request).entries()) {
+        if (clips[index]!.naturalSec <= slotSec) continue;
+        const first = await read(index, "brisk");
+        if (first.outcome === "unread") continue;
+        if (first.outcome !== "spoken") return failed("speech", first);
+        const take = await settled(index, "brisk", first);
+        if (take.naturalSec < clips[index]!.naturalSec) clips[index] = take;
+      }
+      placement = place();
+    }
+  } finally { await endVoice(); }
   if (placement.kind === "unfit") {
     await checkpoint({ ...identity, stage: "final_result", outcome: "unfit", segmentIndex: placement.segmentIndex });return { outcome: "unfit" };
   }
   const placed = placement.segments;
   await checkpoint({ ...identity, stage: "timing", segments: placed.map((segment, index) => ({ startSec: segment.startSec, endSec: segment.endSec, tempo: segment.tempo,
-    words: dubCaptionWords(texts[index]!, request.targetLanguageCode, segment.startSec, segment.endSec) })) });
+    words: dubCaptionWords(lines[index]!.text, request.targetLanguageCode, segment.startSec, segment.endSec) })) });
   const audioPath = join(work, "dub.mp3");
   await mixDubAudio({ workerProcess: productionWorkerProcessModule, signal: options.signal, editedDurationSec: request.editedDurationSec, outputPath: audioPath, localOnly: true,
-    clips: trimmed.map((path, index) => ({ path, startSec: placed[index]!.startSec, tempo: placed[index]!.tempo })) });
+    clips: clips.map(({ path }, index) => ({ path, startSec: placed[index]!.startSec, tempo: placed[index]!.tempo })) });
   await options.request({ operation: "publish", stage: "audio", path: audioPath });
   return completed(audioPath);
 }

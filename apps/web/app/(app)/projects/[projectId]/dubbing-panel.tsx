@@ -13,9 +13,11 @@ import { PanelHeader } from "./panel-header";
 import type {
   ClipAspectRatio,
   ClipDubSnapshot,
+  DubTargetLanguage,
+  DubVoice,
   ProjectPageClip,
 } from "@narriflow/validators";
-import { clipAspectRatioOptions, userErrorMessage } from "@narriflow/validators";
+import { clipAspectRatioOptions, DUB_LANGUAGES, DUB_VOICES, userErrorMessage } from "@narriflow/validators";
 import { IDEMPOTENCY_KEY_HEADER, invalidateScoped, isApiError, type Intent } from "@narriflow/api-client";
 import { invalidateProject, PROJECT_RESOURCES, projectCommands, type ProjectDetail } from "@narriflow/api-client/projects";
 import { invalidateWorkspaceUsage } from "@narriflow/api-client/workspace";
@@ -35,29 +37,15 @@ type DubUsageSummary = NonNullable<ProjectDetail["tabData"]["dubAllowance"]>;
 interface DubRequest {
   clipId: string;
   aspectRatio: ClipAspectRatio;
-  targetLanguageCode: string;
-  voice: string;
+  targetLanguageCode: DubTargetLanguage;
+  voice: DubVoice;
 }
 
-const languageOptions = [
-  { value: "es", label: "Spanish" },
-  { value: "fr", label: "French" },
-  { value: "de", label: "German" },
-  { value: "pt", label: "Portuguese" },
-  { value: "hi", label: "Hindi" },
-  { value: "ur", label: "Urdu" },
-  { value: "ja", label: "Japanese" },
-  { value: "en", label: "English" },
-];
-
-const voiceOptions = [
-  { value: "marin", label: "Marin" },
-  { value: "cedar", label: "Cedar" },
-  { value: "alloy", label: "Alloy" },
-  { value: "coral", label: "Coral" },
-  { value: "nova", label: "Nova" },
-  { value: "shimmer", label: "Shimmer" },
-];
+const languageOptions = DUB_LANGUAGES.map(({ code, label }) => ({ value: code, label }));
+const voiceOptions = DUB_VOICES.map(({ id, label, gender }) => ({
+  value: id,
+  label: `${label} · ${gender === "female" ? "Female" : "Male"}`,
+}));
 
 /** Any clip can be dubbed in any format; the dub's video is rendered after the narration. */
 const aspectRatioItems = clipAspectRatioOptions.map((option) => ({ value: option.value, label: option.value }));
@@ -88,12 +76,12 @@ const CLIP_GRADIENTS = [
   "linear-gradient(140deg,#c9bcf0,#74619e)",
 ];
 
-function languageLabel(code: string) {
-  return languageOptions.find((option) => option.value === code)?.label ?? code.toUpperCase();
+function languageLabel(code: DubTargetLanguage) {
+  return DUB_LANGUAGES.find((language) => language.code === code)?.label ?? code.toUpperCase();
 }
 
-function voiceLabel(value: string) {
-  return voiceOptions.find((option) => option.value === value)?.label ?? value;
+function voiceLabel(id: DubVoice) {
+  return DUB_VOICES.find((voice) => voice.id === id)?.label ?? id;
 }
 
 /** "05 · Big screen, big drain"; a clip without a title is just "Clip 05". */
@@ -241,8 +229,8 @@ export function DubbingPanel({
   const [clipId, setClipId] = useState(clips[0]?.id ?? "");
   const selectedClip = clips.find((clip) => clip.id === clipId) ?? null;
   const [aspectRatio, setAspectRatio] = useState<ClipAspectRatio>("9:16");
-  const [targetLanguageCode, setTargetLanguageCode] = useState("es");
-  const [voice, setVoice] = useState("marin");
+  const [targetLanguageCode, setTargetLanguageCode] = useState<DubTargetLanguage>("es");
+  const [voice, setVoice] = useState<DubVoice>("marin");
   const [message, setMessage] = useState<string | null>(null);
   const [downloadingAsset, setDownloadingAsset] = useState<string | null>(null);
 
@@ -429,7 +417,7 @@ export function DubbingPanel({
               <Select
                 items={languageOptions}
                 value={targetLanguageCode}
-                onValueChange={setTargetLanguageCode}
+                onValueChange={(value) => setTargetLanguageCode(value as DubTargetLanguage)}
                 size="sm"
                 aria-label="Target language"
               />
@@ -440,7 +428,7 @@ export function DubbingPanel({
               <Select
                 items={voiceOptions}
                 value={voice}
-                onValueChange={setVoice}
+                onValueChange={(value) => setVoice(value as DubVoice)}
                 size="sm"
                 aria-label="Voice"
               />

@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { ClipDub, WorkflowRun, ExecutionAttempt, ExecutionArtifact, Prisma, PrismaClient } from "@prisma/client";
 import { workspaceAllowsCapability } from "@narriflow/validators";
-import { frozenDubbingRequestSchema, dubbingCheckpointSchema, type DubbingCheckpoint, type FrozenDubbingRequest } from "@narriflow/validators/dubbing-execution";
+import { frozenDubbingRequestSchema, dubbingCheckpointSchema, type DubbingCheckpoint, type DubLine, type FrozenDubbingRequest } from "@narriflow/validators/dubbing-execution";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { WorkflowRunLifecycle, type WorkflowExecutionReference } from "./workflow-run-lifecycle";
 import { readExecutionDispatch, appendExecutionDispatch, executionDispatchIdentity } from "./execution-dispatch";
 import { takeExecutionDispatchIds, collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { lockWorkspaceUsage } from "./processing-usage";
 import { lockGenerationUsage, releaseGenerationUsage } from "./generated-media-usage-ledger";
-import { frozenDubbingRequestHash, dubTranslationRequestBody, dubSpeechIntentHash, dubTimingMatchesRequest, dubbingArtifactBindingHash, shouldTranslateDub, DUBBING_STAGE_OUTPUTS, type DubbingArtifactStage } from "./dubbing-policy";
+import { frozenDubbingRequestHash, dubTranslationRequestBody, dubSpeechIntentHash, dubTimingMatchesRequest, dubTranslatedText, dubbingArtifactBindingHash, shouldTranslateDub, DUBBING_STAGE_OUTPUTS, type DubbingArtifactStage } from "./dubbing-policy";
 import { dubbingInputBinding, encodeDubbingInput, decodeDubbingInput } from "./dubbing-input";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
@@ -33,7 +33,7 @@ interface Dependencies {
   register(ids: readonly string[]): Promise<void>;
 }
 /** `translatedSegments` is read from the sealed translation result when a speech intent is committed. */
-export interface DubbingArtifactCommit extends ExecutorArtifactCommit { input?: DubbingExecutionInput; evidence?: DubbingCheckpoint; translatedSegments?: readonly string[] }
+export interface DubbingArtifactCommit extends ExecutorArtifactCommit { input?: DubbingExecutionInput; evidence?: DubbingCheckpoint; translatedSegments?: readonly DubLine[] }
 function tuple(row: Pick<ClipDub | ExecutionAttempt, "inputStorageKey" | "inputEtag" | "inputByteLength" | "inputChecksumSha256">): PrivateJsonObject {
   if (!row.inputStorageKey || !row.inputEtag || !row.inputByteLength || !row.inputChecksumSha256) throw Error("dubbing_input_invalid");
   return { storageKey: row.inputStorageKey, etag: row.inputEtag, byteLength: Number(row.inputByteLength), sha256: row.inputChecksumSha256 };
@@ -161,26 +161,27 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       if (translated) {
         if (!state.dub.translationIntentArtifactId) throw new ExecutorControlError("artifact_invalid");
         await checkpointObject(tx, state.dub.translationIntentArtifactId, input.requestHash, "translation_intent", state.run.id);
-      } else if (state.dub.translationIntentArtifactId || evidence.providerRequestId !== null || evidence.segments.some((text, index) => text !== state.request.segments[index]?.text)) throw new ExecutorControlError("artifact_invalid");
+      } else if (state.dub.translationIntentArtifactId || evidence.providerRequestId !== null || evidence.segments.some(({ text, speech }, index) => text !== state.request.segments[index]?.text || speech !== text)) throw new ExecutorControlError("artifact_invalid");
       if (evidence.segments.length !== state.request.segments.length) throw new ExecutorControlError("artifact_invalid");
-      await tx.clipDub.update({ where: { id: state.dub.id }, data: { translationResultArtifactId: artifact.artifactId, translatedText: evidence.segments.join(" ") } });
+      await tx.clipDub.update({ where: { id: state.dub.id }, data: { translationResultArtifactId: artifact.artifactId, translatedText: dubTranslatedText(evidence.segments) } });
     } else if (evidence.stage === "speech_intent") {
       if (!state.dub.translationResultArtifactId || !state.dub.translatedText || state.dub.speechIntentArtifactId || state.dub.audioArtifactId) throw new ExecutorControlError("artifact_invalid");
       await checkpointObject(tx, state.dub.translationResultArtifactId, input.requestHash, "translation_result", state.run.id);
       const segments = artifact.translatedSegments;
-      if (!segments || segments.length !== state.request.segments.length || segments.join(" ") !== state.dub.translatedText || evidence.bodySha256 !== await dubSpeechIntentHash(state.request, segments)) throw new ExecutorControlError("artifact_invalid");
+      if (!segments || segments.length !== state.request.segments.length || dubTranslatedText(segments) !== state.dub.translatedText || evidence.bodySha256 !== await dubSpeechIntentHash(state.request, segments)) throw new ExecutorControlError("artifact_invalid");
       await tx.clipDub.update({ where: { id: state.dub.id }, data: { speechIntentArtifactId: artifact.artifactId } });
     } else if (evidence.stage === "timing") {
       if (!state.dub.speechIntentArtifactId || !state.dub.translationResultArtifactId || state.dub.timingArtifactId || state.dub.audioArtifactId || !dubTimingMatchesRequest(evidence.segments, state.request)) throw new ExecutorControlError("artifact_invalid");
       await checkpointObject(tx, state.dub.speechIntentArtifactId, input.requestHash, "speech_intent", state.run.id);
       await tx.clipDub.update({ where: { id: state.dub.id }, data: { timingArtifactId: artifact.artifactId } });
     } else {
-      if (evidence.outcome === "unfit") {
+      if (evidence.outcome === "unfit" || evidence.outcome === "unread") {
         if (!state.dub.speechIntentArtifactId || state.dub.timingArtifactId || state.dub.audioArtifactId || state.dub.outcomeArtifactId || evidence.segmentIndex >= state.request.segments.length) throw new ExecutorControlError("artifact_invalid");
         await checkpointObject(tx, state.dub.speechIntentArtifactId, input.requestHash, "speech_intent", state.run.id);
         // A known failure, not an unknown paid outcome: the lifecycle releases the count with the failed dub.
-        await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: "dub_narration_unfit", completedAt: state.now, outcomeArtifactId: artifact.artifactId } });
-        return super.failExecution(tx, ref, context, { failureCode: "dub_narration_unfit", retryable: false });
+        const code = evidence.outcome === "unfit" ? "dub_narration_unfit" : "dub_provider_rejected";
+        await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: code, completedAt: state.now, outcomeArtifactId: artifact.artifactId } });
+        return super.failExecution(tx, ref, context, { failureCode: code, retryable: false });
       }
       if (evidence.outcome !== "completed") {
         const intentId = evidence.providerStage === "translation" ? state.dub.translationIntentArtifactId : state.dub.speechIntentArtifactId;

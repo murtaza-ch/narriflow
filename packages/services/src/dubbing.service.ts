@@ -10,6 +10,8 @@ import {
   clipAspectRatioToDb,
   clipExportDurationSec,
   clipSourceEdgeSec,
+  dubTargetLanguageSchema,
+  dubVoiceSchema,
   planDubSegments,
   planLimits,
   requestClipDubSchema,
@@ -40,7 +42,7 @@ import {
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
 import { requirePrisma } from "./require-prisma";
-import { OPENAI_TEXT_MODEL } from "./openai-models";
+import { OPENAI_DUB_VOICE_MODEL, OPENAI_TEXT_MODEL } from "./openai-models";
 import { requireExecutionAdmissionOpen } from "./execution-admission";
 import {
   admitDubExportWithinTransaction,
@@ -50,7 +52,6 @@ import {
 } from "./clip-export.service";
 import { dubVideoState, type DubVideoSource } from "./dubbing-policy";
 
-const DEFAULT_TTS_MODEL = "gpt-4o-mini-tts";
 const LIVE_DUB: readonly string[] = ["queued", "processing"];
 const LIVE_RUN = ["queued", "running", "waiting"] as const;
 
@@ -127,8 +128,8 @@ function toDubSnapshot(row: {
     projectId: row.projectId,
     clipId: row.clipId,
     aspectRatio: aspectRatioFromDb(row.aspectRatio),
-    targetLanguageCode: row.targetLanguageCode,
-    voice: row.voice,
+    targetLanguageCode: dubTargetLanguageSchema.parse(row.targetLanguageCode),
+    voice: dubVoiceSchema.parse(row.voice),
     provider: row.provider,
     model: row.model,
     status: row.status as ClipDubSnapshot["status"],
@@ -248,7 +249,7 @@ export class DubbingService {
 
 
     const environment = readServiceEnvironment();
-    const model = environment.OPENAI_TTS_MODEL ?? DEFAULT_TTS_MODEL;
+    const model = OPENAI_DUB_VOICE_MODEL;
     const translationModel = environment.OPENAI_DUB_TRANSLATION_MODEL ?? environment.OPENAI_CONTENT_MODEL ?? environment.OPENAI_CLIP_MODEL ?? OPENAI_TEXT_MODEL;
     let admitted;
     try {
@@ -294,7 +295,7 @@ export class DubbingService {
           const { maxClipSeconds } = planLimits(workspace.pricingTier).dubs;
           if (clipExportDurationSec({ startSec: document.clipStartSec, endSec: document.clipEndSec, deletedRanges: document.deletedRanges, sceneBlocks: document.sceneBlocks }) > maxClipSeconds)
             throw new DubbingFailureError("dubbing_clip_too_long", `Dubbing takes clips of up to ${maxClipSeconds / 60} minutes on your plan. Trim this clip and try again.`);
-          const plan = planDubSegments(document);
+          const plan = planDubSegments(document, source.project.transcript?.languageCode ?? null);
           if (plan.kind === "refused") throw new DubbingFailureError(plan.code, planRefusalMessage[plan.code]);
           const id = randomUUID();
           const request = frozenDubbingRequestSchema.parse({ version: 1, kind: "dubbing_request", dubId: id, workflowRunId: run.id,

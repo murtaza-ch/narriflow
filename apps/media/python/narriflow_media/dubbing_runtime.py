@@ -116,7 +116,7 @@ class DubbingControlServer:
         asyncio.run(self.artifacts.upload(assigned['artifactId'],path,content_type=assigned['contentType'],byte_length=size,sha256=sha,transport=self.transport))
         self.completed.add(stage)
         if stage=='final_result':
-            if evidence.get('outcome') not in {'completed','rejected','unknown','unfit'}:raise NativeOperationFailure('native_result_invalid')
+            if evidence.get('outcome') not in {'completed','rejected','unknown','unfit','unread'}:raise NativeOperationFailure('native_result_invalid')
             self.outcome={'outcome':evidence['outcome']}
         return {'byteLength':size,'sha256':sha} if operation=='publish' else {}
 
@@ -160,6 +160,11 @@ async def run_dubbing(session,package,work:Path,*,api_key=None,transport=None,so
                 code=diagnostic.get('errorCode')
                 if diagnostic.get('message')=='dubbing_audio_inspection_unconfirmed' and isinstance(code,str) and re.fullmatch(r'[a-z][a-z0-9_]{0,99}',code):
                     print(log_context.line({'level':'warn','message':'dubbing_audio_inspection_unconfirmed','errorCode':code}),file=sys.stderr)
+                if (diagnostic.get('message') in {'dubbing_line_misread','dubbing_line_misheard'} and diagnostic.get('pace') in {'normal','brisk'}
+                        and all(type(diagnostic[name]) is int for name in ('segmentIndex','attempt','retake') if name in diagnostic)):
+                    print(log_context.line({'level':'warn','message':diagnostic['message'],'pace':diagnostic['pace'],
+                        **{name:diagnostic[name] for name in ('segmentIndex','attempt','retake') if name in diagnostic},
+                        **({'reason':diagnostic['reason']} if diagnostic.get('reason') in {'words','silent','lost'} else {})}),file=sys.stderr)
                 if diagnostic.get('message')=='dubbing_provider_outcome_unconfirmed' and diagnostic.get('providerStage') in {'translation','speech'} and diagnostic.get('phase') in {'request','response','body','payload'}:
                     print(log_context.line({'level':'warn','message':'dubbing_provider_outcome_unconfirmed','providerStage':diagnostic['providerStage'],'phase':diagnostic['phase'],
                         'ioCode':diagnostic.get('ioCode') if diagnostic.get('ioCode') in {'EEXIST','EBADF','ENOSPC','EACCES','EPERM','ERR_INVALID_ARG_TYPE','ERR_INVALID_ARG_VALUE'} else None}),file=sys.stderr)

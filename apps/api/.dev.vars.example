@@ -103,7 +103,6 @@ OPENAI_SELECTION_MAX_ESTIMATED_TOKENS=
 # OPENAI_CLIP_MODEL=
 # OPENAI_CONTENT_MODEL=
 # OPENAI_ASSISTED_COPY_MODEL=
-# OPENAI_TTS_MODEL=
 # Set true only after the dedicated generated_image native executor is configured.
 # Its OpenAI key belongs only to the generated_image Modal Secret.
 # GENERATED_IMAGE_EXECUTOR_CONFIGURED=
