@@ -55,7 +55,7 @@
                 "value": "4k"
             }
         ],
-        "help": "4K needs a plan with 4K exports and a source video in 4K. When a resolution is not available the clip exports at the best one that is, and says so in Granted resolution."
+        "help": "4K needs a plan with 4K exports, a source video in 4K and a clip of 90 seconds or less. When a resolution is not available the clip exports at the best one that is, and says so in Granted resolution."
     },
     {
         "name": "runKey",
