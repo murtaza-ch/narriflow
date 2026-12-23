@@ -16,8 +16,6 @@ import {
   type SpeechCleanupSettings,
 } from "@narriflow/validators";
 import {
-  BAD_TAKES_HINT,
-  FILLER_HINT,
   FILLER_LEVELS,
   PAUSE_LEVELS,
   RULE_FILLER_OPTIONS,
@@ -174,7 +172,7 @@ function AiControls({ value, onChange }: { value: AiSpeechCleanupSettings; onCha
           items={PAUSE_LEVELS.map((level) => ({ value: level.value, label: level.label }))}
         />
       </Control>
-      <Control label="Filler words" labelId={fillersId} hint={FILLER_HINT[value.fillers]}>
+      <Control label="Filler words" labelId={fillersId}>
         <SegmentedControl
           aria-labelledby={fillersId}
           size="sm"
@@ -188,7 +186,6 @@ function AiControls({ value, onChange }: { value: AiSpeechCleanupSettings; onCha
       <Control
         label="Bad takes"
         labelId={badTakesId}
-        hint={BAD_TAKES_HINT}
         aside={<Switch checked={value.badTakes} onCheckedChange={(badTakes) => onChange({ ...value, badTakes })} inputProps={{ "aria-labelledby": badTakesId }} />}
       />
       <Text fontSize="12px" color="fg.subtle" lineHeight="1.5" borderTopWidth="1px" borderColor="border" pt="3">

@@ -12,8 +12,6 @@ import {
   type SpeechCleanupProposalItem,
 } from "@narriflow/validators";
 import {
-  BAD_TAKES_HINT,
-  FILLER_HINT,
   FILLER_LEVELS,
   PAUSE_LEVELS,
   RULE_FILLER_OPTIONS,
@@ -122,8 +120,6 @@ function AiSettings({ review }: { review: SpeechCleanupReview }) {
   const { state, dispatch } = review;
   const { ai } = state.settings;
   const measured = usePausesMeasured();
-  // The hints explain what to choose before paying; once analyzed, the results need the room.
-  const explain = review.freshness !== "fresh";
   return (
     <Stack gap="5">
       {measured ? (
@@ -131,13 +127,12 @@ function AiSettings({ review }: { review: SpeechCleanupReview }) {
           <PanelSegmented ariaLabel="Pauses" size="sm" value={ai.pauses} onChange={(pauses) => dispatch({ type: "ai", patch: { pauses } })} items={PAUSE_LEVELS} />
         </Field>
       ) : null}
-      <Field label="Filler words" hint={explain ? FILLER_HINT[ai.fillers] : undefined}>
+      <Field label="Filler words">
         <PanelSegmented ariaLabel="Filler words" size="sm" value={ai.fillers} onChange={(fillers) => dispatch({ type: "ai", patch: { fillers } })} items={FILLER_LEVELS} />
       </Field>
       <Field
         label="Bad takes"
         aside={<PanelSwitch label="Remove bad takes" checked={ai.badTakes} onChange={(badTakes) => dispatch({ type: "ai", patch: { badTakes } })} />}
-        hint={explain ? BAD_TAKES_HINT : undefined}
       />
       {measured ? null : <PausesUnavailable />}
       {aiNeedsAnalysis(ai) ? <AnalyzeBar review={review} /> : null}
@@ -351,39 +346,34 @@ function AnalyzeBar({ review }: { review: SpeechCleanupReview }) {
   }
   const disabled = busy || readOnly;
   return (
-    <Stack gap="2">
-      <Flex
-        as="button"
-        w="full"
-        h="44px"
-        px="4"
-        align="center"
-        gap="2"
-        borderRadius="10px"
-        border="none"
-        bg="studio.fg"
-        color="studio.canvas"
-        fontSize="14px"
-        fontWeight="500"
-        cursor={busy ? "progress" : readOnly ? "not-allowed" : "pointer"}
-        opacity={readOnly ? 0.45 : 1}
-        aria-disabled={disabled}
-        aria-busy={busy}
-        transition="opacity 120ms ease"
-        _hover={disabled ? undefined : { opacity: 0.9 }}
-        _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
-        onClick={disabled ? undefined : () => void review.analyze()}
-      >
-        {busy ? <Spinner size="sm" color="studio.canvas" /> : <Sparkles size={15} aria-hidden />}
-        <Text as="span" flex="1" textAlign="start">
-          {analyzeLabel(review)}
-        </Text>
-        {busy ? null : <CostPill cost={cost} />}
-      </Flex>
-      <Text fontSize="12px" color="studio.fgSubtle" lineHeight="1.5">
-        1 credit per started clip-minute. Changing levels afterwards is free, and nothing is cut until you apply.
+    <Flex
+      as="button"
+      w="full"
+      h="44px"
+      px="4"
+      align="center"
+      gap="2"
+      borderRadius="10px"
+      border="none"
+      bg="studio.fg"
+      color="studio.canvas"
+      fontSize="14px"
+      fontWeight="500"
+      cursor={busy ? "progress" : readOnly ? "not-allowed" : "pointer"}
+      opacity={readOnly ? 0.45 : 1}
+      aria-disabled={disabled}
+      aria-busy={busy}
+      transition="opacity 120ms ease"
+      _hover={disabled ? undefined : { opacity: 0.9 }}
+      _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
+      onClick={disabled ? undefined : () => void review.analyze()}
+    >
+      {busy ? <Spinner size="sm" color="studio.canvas" /> : <Sparkles size={15} aria-hidden />}
+      <Text as="span" flex="1" textAlign="start">
+        {analyzeLabel(review)}
       </Text>
-    </Stack>
+      {busy ? null : <CostPill cost={cost} />}
+    </Flex>
   );
 }
 

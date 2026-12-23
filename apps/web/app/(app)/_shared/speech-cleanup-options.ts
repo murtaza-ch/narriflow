@@ -38,14 +38,6 @@ export const FILLER_LEVELS: readonly { value: AiSpeechCleanupFillers; label: str
   { value: "balanced", label: "Balanced" },
 ];
 
-export const FILLER_HINT: Readonly<Record<AiSpeechCleanupFillers, string>> = {
-  off: "Words stay as spoken.",
-  light: "Ums, uhs and repeated words.",
-  balanced: "Also false starts and filler phrases like “you know”.",
-};
-
-export const BAD_TAKES_HINT = "A line said again: the earlier take goes, the last one stays.";
-
 /** Rule-based word categories in the order the checklist shows them, with an example of each. */
 export const RULE_FILLER_OPTIONS: readonly { value: RuleFillerCategory; label: string; hint: string }[] = [
   { value: "hesitation", label: "Hesitation", hint: "um, uh, er" },
