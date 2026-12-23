@@ -455,6 +455,13 @@ test("macOS RSS still sums worker and command KiB from ps", async () => {
   expect(rssBytes).toBe(96 * 1024 * 1024);
 });
 
+/** This process's RSS from the source the sample uses. On macOS that is `ps`:
+ * after memory is freed it can be hundreds of MB from `process.memoryUsage()`. */
+function sampledWorkerRssBytes(): number {
+  if (process.platform !== "darwin") return process.memoryUsage().rss;
+  return Number(spawnSync("ps", ["-o", "rss=", "-p", String(process.pid)], { encoding: "utf8" }).stdout) * 1024;
+}
+
 test("worker process samples worker and command memory", async () => {
   const commandBytes: number[] = [];
 
@@ -468,7 +475,7 @@ test("worker process samples worker and command memory", async () => {
     deadlineMs: 2_000,
     // The worker may release memory while the command runs. Compare each
     // sample with its current RSS, not a baseline from before that release.
-    recordResourceSample: (rssBytes) => commandBytes.push(rssBytes - process.memoryUsage().rss),
+    recordResourceSample: (rssBytes) => commandBytes.push(rssBytes - sampledWorkerRssBytes()),
   });
 
   expect(commandBytes.length).toBeGreaterThan(0);
