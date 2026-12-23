@@ -137,6 +137,7 @@ async function openMenu(document: EditorDocument) {
     fourK,
     text: () => win.document.body.textContent,
     choose4k: () => act(async () => (fourK() as unknown as HTMLElement).click()),
+    choose: (label: string) => act(async () => (choices().find((choice) => choice.textContent === label) as unknown as HTMLElement).click()),
     close: async () => {
       await act(async () => {
         root.unmount();
@@ -155,6 +156,17 @@ describe("4K in the export menu", () => {
     expect(menu.fourK().getAttribute("aria-disabled")).toBeNull();
     await menu.choose4k();
     expect(menu.fourK().getAttribute("aria-pressed")).toBe("true");
+    await menu.close();
+  });
+
+  test("each format shows the size it is delivered at", async () => {
+    const menu = await openMenu(documentPlaying(30));
+    expect(menu.text()).toContain("1080×1920");
+    await menu.choose("720p");
+    expect(menu.text()).toContain("720×1280");
+    expect(menu.text()).not.toContain("1080×1920");
+    await menu.choose4k();
+    expect(menu.text()).toContain("2160×3840");
     await menu.close();
   });
 

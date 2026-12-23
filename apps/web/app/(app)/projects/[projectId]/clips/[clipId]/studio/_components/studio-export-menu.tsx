@@ -15,6 +15,7 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import { CLIP_EXPORT_RESOLUTION_LABELS, PLAN_CATALOG, clip4kRefusal, clipAspectRatioOptions, clipExportResolutionSchema, type ClipExportResolution } from "@narriflow/validators";
 import { useUpgrade, type UpgradePrompt } from "@/app/(app)/_components/upgrade";
 import { EXPORT_4K_REFUSAL_COPY } from "@/lib/export-4k";
+import { compositionOutputSize } from "@narriflow/composition-plan";
 import { useStudio, type AspectRatio } from "./studio-shell";
 import { StudioLockGem } from "./studio-lock-gem";
 import { resolutionAction } from "./studio-upgrade";
@@ -195,8 +196,6 @@ export function StudioExportMenu() {
     durationSec: duration,
   });
   const resolution = chosenResolution === "4k" && refusal4k ? "1080p" : chosenResolution;
-  // The formats' sizes are listed at 1080p; 4K doubles each side.
-  const sizeScale = resolution === "4k" ? 2 : 1;
 
   const selected = clipAspectRatioOptions
     .filter((option) => selection[option.value])
@@ -309,13 +308,14 @@ export function StudioExportMenu() {
             <Stack gap="2" role="group" aria-label="Export aspect ratios">
               {clipAspectRatioOptions.map((option) => {
                 const checked = selection[option.value];
+                const size = compositionOutputSize(option, resolution);
                 return (
                   <Flex
                     key={option.value}
                     as="button"
                     role="checkbox"
                     aria-checked={checked}
-                    aria-label={`${option.label} ${option.width * sizeScale}×${option.height * sizeScale}`}
+                    aria-label={`${option.label} ${size.width}×${size.height}`}
                     align="center"
                     gap="3"
                     h="44px"
@@ -350,7 +350,7 @@ export function StudioExportMenu() {
                       {option.label}
                     </Text>
                     <Text fontSize="12px" color="studio.fgSubtle" fontVariantNumeric="tabular-nums">
-                      {option.width * sizeScale}×{option.height * sizeScale}
+                      {size.width}×{size.height}
                     </Text>
                   </Flex>
                 );
