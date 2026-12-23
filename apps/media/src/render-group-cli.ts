@@ -7,6 +7,9 @@ import { compositionOutputSize } from "@narriflow/composition-plan";
 import { clipAspectRatioFromDb, clipAspectRatioOptions } from "@narriflow/validators";
 import { renderExecutionInputSchema } from "@narriflow/validators/render-execution";
 
+/** Tells the bridge that this child ran out of its own time (`render_runtime.py`). */
+const RENDER_DEADLINE_EXIT_CODE = 75;
+
 const invalid = (): never => { throw new Error("render_command_invalid"); };
 function localUrl(value: unknown, directory = false) {
   if (typeof value !== "string" || value.length > 512) return invalid();
@@ -65,7 +68,7 @@ async function main() {
   const control = renderControlPorts(rpcUrl, controller.signal);
   const timer = setTimeout(() => {
     console.error(JSON.stringify({ level: "warn", message: "render_group_deadline_exceeded", deadlineMs }));
-    cancel();
+    controller.abort(Object.assign(new Error("Render deadline exceeded"), { code: "render_deadline_exceeded" }));
   }, deadlineMs);
   // Diagnostics stay off stdout and contain only the renderer's bounded facts.
   const originalLog = console.log;
@@ -78,5 +81,5 @@ async function main() {
 }
 if (import.meta.main) main().catch((error: unknown) => {
   const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[a-z][a-z0-9_]{0,99}$/.test(error.code) ? error.code : "render_group_failed";
-  console.error(JSON.stringify({ level: "error", message: "render_group_failed", errorCode: code })); process.exitCode = 1;
+  console.error(JSON.stringify({ level: "error", message: "render_group_failed", errorCode: code })); process.exitCode = code === "render_deadline_exceeded" ? RENDER_DEADLINE_EXIT_CODE : 1;
 });

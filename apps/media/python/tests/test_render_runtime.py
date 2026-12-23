@@ -200,6 +200,34 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(measured['sourceBytesTransferred'],0)
         self.assertNotIn('private',logs.getvalue())
 
+    async def test_a_render_past_its_own_deadline_is_retried_only_when_as_much_time_is_left(self):
+        for elapsed,remaining,retryable in [(300,2400,True),(2400,240,False)]:
+            identity,group_id=str(uuid4()),str(uuid4());input_hash='d'*64
+            source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
+            command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
+                'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[],'logo':None}}
+            outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
+                for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
+            class Session:
+                fence={'reference':{'inputHash':input_hash,'subject':{'kind':'render_group','id':group_id}},'attemptToken':str(uuid4()),'owner':str(uuid4())}
+                remaining_seconds=remaining;cancel_event=threading.Event()
+                def assert_live(self):pass
+                def on_process_start(self,pid):pass
+                def transfer(self,action,**fields):
+                    assert action=='work-package'
+                    return type('Result',(),{'disposition':{'functionName':'render_group','inputHash':input_hash,'input':{'kind':'inline','command':command},'sources':[{'name':'original',**source}],'outputs':outputs}})()
+            async def verified(*_,**__):return 'a'*64
+            clock=[1000.0]
+            async def child(*_,on_start,**__):
+                on_start(1);clock[0]+=elapsed
+                return ProcessResult(75,b'',b'')
+            session=Session();package=await load_work_package(session)
+            with tempfile.TemporaryDirectory() as directory,patch('narriflow_media.render_runtime.run_owned_process_async',child),\
+                    patch('narriflow_media.render_runtime.time') as fake,redirect_stderr(StringIO()):
+                fake.monotonic.side_effect=lambda:clock[0]
+                with self.assertRaises(NativeOperationFailure) as raised:await run_render_group(session,package,Path(directory),verify_runtime=verified)
+            self.assertEqual((raised.exception.code,raised.exception.retryable),('render_deadline_exceeded',retryable))
+
     async def test_a_dub_narration_is_a_scoped_source_beside_the_original_and_the_frozen_assets(self):
         for dub,expected in [(None,['original']),({'audio':{'name':'dub_audio','object':{'storageKey':'execution/1/attempt/owner/audio','etag':'"audio"','byteLength':90000,'sha256':'b'*64}},
                 'language':'ur','segments':[[{'text':'x','startSec':0,'endSec':1}]]},['original','dub_audio'])]:

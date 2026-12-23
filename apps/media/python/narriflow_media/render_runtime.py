@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import sys
+import time
 from threading import BoundedSemaphore, Event, Lock, Thread
 
 from . import log_context
@@ -20,6 +21,9 @@ from .multipart import MultipartTransferError
 from .native_runtime import NativeOperationFailure, _file_facts, _json, _work
 from .process import MediaProcessError, run_owned_process_async
 from .source_server import ScopedSourceServer, CHUNK_BYTES
+
+# The render child's exit when it stopped at its own deadline (`render-group-cli.ts`).
+RENDER_DEADLINE_EXIT_CODE = 75
 
 
 def artifact_binding(input_hash, render_id, role):
@@ -208,7 +212,10 @@ async def run_render_group(session,package,work:Path,*,transport=None,source_tra
     if len(raw)>16*1024**2:raise NativeOperationFailure('render_command_invalid')
     input_path=directory/'render-input.json';input_path.write_bytes(raw);input_path.chmod(0o400)
     with ScopedSourceServer(session,sources,transport=source_transport) as source_server, RenderControlServer(session,package,directory,source_server,transport=transport) as control:
-        def on_start(pid):session.on_process_start(pid);source_server.allow_reads();control.allow()
+        started=None
+        def on_start(pid):
+            nonlocal started
+            started=time.monotonic();session.on_process_start(pid);source_server.allow_reads();control.allow()
         body=json.dumps({'inputPath':str(input_path),'work':str(directory),'attemptToken':session.fence['attemptToken'],
             'renderIds':control.render_ids,'rpcUrl':control.url,'sourceBaseUrl':source_server.url('original').rsplit('/',1)[0]+'/'},separators=(',',':')).encode()
         try:
@@ -243,6 +250,9 @@ async def run_render_group(session,package,work:Path,*,transport=None,source_tra
         if result.returncode or control.outcome is None or _json(result.stdout,65536)!=control.outcome:
             print(log_context.line({'level':'error','message':'render_native_child_unconfirmed','exitCode':result.returncode,'phaseMs':phases,
                 'controlOperations':control.operations,'sourceBytesTransferred':source_server.bytes_transferred,'sourceRequests':source_server.upstream_requests}),file=sys.stderr)
+            if result.returncode==RENDER_DEADLINE_EXIT_CODE and started is not None:
+                # A retry shares what is left of this operation and may need as long again.
+                raise NativeOperationFailure('render_deadline_exceeded',session.remaining_seconds>=time.monotonic()-started)
             raise NativeOperationFailure('render_result_unconfirmed',True)
         print(log_context.line({'level':'info','message':'render_group_metrics','phaseMs':phases,'controlOperations':control.operations,
             'sourceBytesTransferred':source_server.bytes_transferred,'sourceRequests':source_server.upstream_requests}),file=sys.stderr)

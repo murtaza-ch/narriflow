@@ -32,6 +32,9 @@ describe("render failure copy", () => {
 		expect(renderFailureMessage("hdr_dolby_vision_unsupported")).toBe(
 			"This video uses a Dolby Vision format we can't convert yet. Export it from your camera or editor as standard HDR or SDR and upload again.",
 		);
+		expect(renderFailureMessage("render_deadline_exceeded")).toBe(
+			"This clip took too long to render. Try again, or choose 1080p if you exported in 4K.",
+		);
 		expect(renderFailureNeedsNewSource("hdr_dolby_vision_unsupported")).toBe(true);
 		expect(renderFailureNeedsNewSource("ffmpeg_render_failed")).toBe(false);
 		expect(renderFailureNeedsNewSource(null)).toBe(false);

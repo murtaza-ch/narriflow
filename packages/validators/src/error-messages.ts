@@ -174,6 +174,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 	clip_render_variant_failed:
 		"A clip failed to render. Try rendering it again.",
 	ffmpeg_render_failed: "A clip failed to render. Try rendering it again.",
+	render_deadline_exceeded:
+		"This clip took too long to render. Try again, or choose 1080p if you exported in 4K.",
 	hdr_dolby_vision_unsupported:
 		"This video uses a Dolby Vision format we can't convert yet. Export it from your camera or editor as standard HDR or SDR and upload again.",
 	auto_render_queue_failed:
