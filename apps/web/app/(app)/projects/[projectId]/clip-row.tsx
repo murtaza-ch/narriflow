@@ -517,6 +517,7 @@ export function ClipRow({
 			if (confirmed) await createExport("4k");
 		} catch (error) {
 			setActionError(clipActionErrorCopy(error, "Could not start this export. Try again."));
+			if (api && failureNeedsStateRefetch(error)) void invalidateProjectClips(api.queryClient, api.scope, clip.projectId);
 		} finally {
 			setExporting4k(false);
 		}
@@ -572,6 +573,7 @@ export function ClipRow({
 			await createExport(publishing.config.can1080pExport ? "1080p" : "720p");
 		} catch (error) {
 			setActionError(clipActionErrorCopy(error, "Could not open sharing. Try again."));
+			if (api && failureNeedsStateRefetch(error)) void invalidateProjectClips(api.queryClient, api.scope, clip.projectId);
 		} finally {
 			setSharing(false);
 		}
