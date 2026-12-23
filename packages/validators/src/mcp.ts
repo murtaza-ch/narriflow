@@ -98,8 +98,8 @@ export const mcpProjectsResultSchema = z.strictObject({ items: z.array(projectVi
 export const mcpProjectResultSchema = z.strictObject({ project: projectViewSchema.nullable(), progress: mcpProgressSchema.nullable() });
 export const mcpWorkspaceUsageResultSchema = z.strictObject({
   tier: z.string().max(30),
-  usedCredits: z.number().int().nonnegative().describe("Credits settled this UTC month: one per started minute of an imported video, plus AI cleanups and dubs"),
-  reservedCredits: z.number().int().nonnegative().describe("Credits held for imports, AI cleanups and dubs still in progress"),
+  usedCredits: z.number().int().nonnegative().describe("Credits settled this UTC month: one per started minute of an imported video, plus AI cleanups, dubs and repurposing"),
+  reservedCredits: z.number().int().nonnegative().describe("Credits held for imports, AI cleanups, dubs and repurposing still in progress"),
   limitCredits: z.number().int().nonnegative().describe("Credits this Workspace has each UTC month, including any granted for this month"),
   planCredits: z.number().int().nonnegative().describe("Credits the plan itself includes each UTC month"),
   grantedCredits: z.number().int().nonnegative().describe("Extra credits granted for this month, already counted in limitCredits"),

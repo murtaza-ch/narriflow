@@ -69,6 +69,13 @@ export type WrittenContent = { [T in TextOutputType]: { type: T; content: z.infe
 
 export const CONTENT_REWRITE_NOTE_MAX = 300;
 
+/** The written formats of a Project and when each was last written. A format left out has nothing written. */
+export const contentVersionsSchema = z.partialRecord(textOutputTypeSchema, z.string().datetime());
+export type ContentVersions = z.infer<typeof contentVersionsSchema>;
+
+export const contentVersions = (assets: readonly Pick<ContentAsset, "type" | "updatedAt">[]): ContentVersions =>
+  Object.fromEntries(assets.map(({ type, updatedAt }) => [type, updatedAt]));
+
 export const generateContentSuiteRequestSchema = z.strictObject({
   types: z
     .array(textOutputTypeSchema)
@@ -77,13 +84,19 @@ export const generateContentSuiteRequestSchema = z.strictObject({
     .default([...ALL_TEXT_OUTPUT_TYPES]),
   /** What to change about the one format being written again. */
   note: z.string().trim().max(CONTENT_REWRITE_NOTE_MAX).optional(),
+  /**
+   * The pieces the person was looking at (`contentVersions`). The call is refused, free, when one of the formats
+   * asked for has changed since, so a repeated or out-of-date request can't charge twice or replace unseen work.
+   */
+  replaces: contentVersionsSchema,
 }).refine(({ types, note }) => !note || types.length === 1, { message: "A note applies to one content asset type", path: ["note"] });
 export type GenerateContentSuiteRequest = z.infer<typeof generateContentSuiteRequestSchema>;
 
-/** What a generate call answers: the pieces it wrote, and the formats it could not. */
+/** What a generate call answers: the pieces it wrote, the formats it could not, and the credits it cost. */
 export const generatedContentSchema = z.object({
   assets: z.array(contentAssetSchema).min(1),
   failed: z.array(textOutputTypeSchema),
+  credits: z.number().int().nonnegative(),
 });
 export type GeneratedContent = z.infer<typeof generatedContentSchema>;
 

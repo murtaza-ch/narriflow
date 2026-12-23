@@ -4,7 +4,7 @@ import { Box, Flex, Grid, Stack, Text } from "@chakra-ui/react";
 import { CONNECTION_FAILURE_MESSAGE, describeApiFailure } from "@narriflow/api-client";
 import { Button } from "@narriflow/ui/components/button";
 import { PageHeader } from "@narriflow/ui/components/page-header";
-import { DUB_CREDITS_PER_MINUTE, planDefinition } from "@narriflow/validators";
+import { CONTENT_SET_CREDITS, DUB_CREDITS_PER_MINUTE, planDefinition } from "@narriflow/validators";
 import { Check, Coins, Film, Gauge, HelpCircle } from "lucide-react";
 import { useWorkspaceScope } from "@/app/_components/api-provider";
 import { useWorkspaceBootstrap } from "../../_components/usage";
@@ -64,7 +64,8 @@ function UsageContent({ scope }: { scope: NonNullable<ReturnType<typeof useWorks
           {[
             "Importing costs 1 credit for each started minute of the video: 1 second uses 1 credit, 61 seconds uses 2.",
             `AI cleanup costs 1 credit, and dubbing ${DUB_CREDITS_PER_MINUTE} credits, for each started minute of the clip. The price shows before you start. If it fails, you don't pay.`,
-            "Credits are reserved when work starts. A video is charged before transcription, a dub when its voice is ready.",
+            `Repurposing a video into six written formats costs ${CONTENT_SET_CREDITS} credits, less 1 for each format that fails. Writing or rewriting one format costs 1. The video's length makes no difference.`,
+            "Credits are reserved when work starts. A video is charged before transcription, a dub when its voice is ready, and written formats when they are saved.",
             "Credits renew on the 1st of each month (UTC) and don't roll over. Your monthly allowance follows your current plan. Credits you've used this month still count after a plan change.",
             "Editing, exporting, retrying a project and regenerating clips are free, and so is dubbing the same words again in the same voice. Importing the same video as a new project isn't.",
           ].map((line) => (

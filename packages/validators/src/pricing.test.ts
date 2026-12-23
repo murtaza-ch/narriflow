@@ -5,7 +5,7 @@ import {
   ASSET_LIBRARY_MEDIA_MAX_BYTES,
   ASSET_LIBRARY_SVG_MAX_BYTES,
   checkoutRequestSchema,
-  contentGenerationRequirement,
+  contentCredits,
   creditDebitSeconds,
   creditsForSourceSeconds,
   dubCredits,
@@ -355,22 +355,18 @@ describe("planUpgradeHighlight", () => {
   });
 });
 
-describe("audio uploads and the monthly content allowance", () => {
-  test("Free has no content allowance, and every paid allowance grows with the plan", () => {
-    expect(planLimits("free")).toMatchObject({ contentGenerationsPerMonth: 0 });
-    const tiers = ["creator", "pro", "business"] as const;
-    expect(tiers.map((tier) => planLimits(tier).contentGenerationsPerMonth)).toEqual([30, 90, 180]);
-  });
+describe("audio uploads and Repurpose credits", () => {
 
   test("uploaded audio has no count limit of its own: it is the Asset Library's, behind the upload entitlement", () => {
     for (const tier of PRICING_TIER_ORDER) expect(planLimits(tier)).not.toHaveProperty("audioAssets");
     expect(PRICING_TIER_ORDER.map((tier) => hasFeature(tier, "brand.customFonts"))).toEqual([false, false, true, true]);
   });
 
-  test("the content allowance refuses only once every call is used", () => {
-    expect(contentGenerationRequirement("creator", 29)).toBeNull();
-    expect(contentGenerationRequirement("creator", 30)).toMatchObject({ requiredTier: "pro", max: 30 });
-    expect(contentGenerationRequirement("business", 180)).toMatchObject({ requiredTier: null, max: 180 });
+  test("a set of six costs 5 credits and one format 1, less 1 for each that fails", () => {
+    expect([1, 2, 4, 5, 6].map((asked) => contentCredits(asked))).toEqual([1, 2, 4, 5, 5]);
+    expect([0, 1, 4, 5, 6].map((failed) => contentCredits(6, failed))).toEqual([5, 4, 1, 0, 0]);
+    // Finishing a partly written set, one format at a time, comes to the price of a whole one.
+    for (let failed = 0; failed <= 5; failed += 1) expect(contentCredits(6, failed) + failed * contentCredits(1)).toBe(contentCredits(6));
   });
 });
 

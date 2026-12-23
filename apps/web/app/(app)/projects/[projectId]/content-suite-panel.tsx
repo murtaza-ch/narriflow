@@ -11,7 +11,10 @@ import { Textarea } from "@narriflow/ui/components/textarea";
 import {
   ALL_TEXT_OUTPUT_TYPES,
   CONTENT_REWRITE_NOTE_MAX,
+  CONTENT_SET_CREDITS,
   TEXT_OUTPUT_TYPE_LABELS,
+  contentCredits,
+  contentVersions,
   type ContentAsset,
   type GenerateContentSuiteRequest,
   type TextOutputType,
@@ -20,6 +23,7 @@ import { PanelHeader } from "./panel-header";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LockedButton, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
 import { STALE_TIME, isApiError, scopedKey, type WorkspaceScope } from "@narriflow/api-client";
+import { invalidateWorkspaceUsage } from "@narriflow/api-client/workspace";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import { requireClipApi, useClipApi } from "@/lib/clip-media";
@@ -29,6 +33,9 @@ import { ContentAssetView, CopyButton, assetClipboard } from "./content-asset-vi
 import { FORMAT_COLUMNS, FormatCard, OUTPUT_DETAILS } from "./content-format-card";
 
 const NO_ASSETS: ContentAsset[] = [];
+const inCredits = (credits: number) => `${credits} ${credits === 1 ? "credit" : "credits"}`;
+const SET_PRICE = inCredits(CONTENT_SET_CREDITS);
+const ONE_PRICE = inCredits(contentCredits(1));
 
 function contentSuiteKey(scope: WorkspaceScope, projectId: string) {
   return scopedKey(scope, "projects", "content-suite", projectId);
@@ -42,15 +49,24 @@ export function withWritten(current: readonly ContentAsset[], written: readonly 
   });
 }
 
+/** Which formats a set is missing, and what it cost without them. */
+function missingFormats(failed: readonly TextOutputType[], credits: number): string {
+  const names = failed.map((type) => TEXT_OUTPUT_TYPE_LABELS[type]).join(", ");
+  const charge = credits === 0 ? "You weren't charged." : `You were charged ${inCredits(credits)} instead of ${CONTENT_SET_CREDITS}.`;
+  return `Could not write: ${names}. ${charge} Open ${failed.length === 1 ? "it" : "each one"} to try again for ${ONE_PRICE}.`;
+}
+
 /** Asks for one format again, with what to change about it. The typed note survives a failed try. */
 function RewriteForm({
   type,
   writing,
+  busy,
   onSubmit,
   onCancel,
 }: {
   type: TextOutputType;
   writing: boolean;
+  busy: boolean;
   onSubmit: (note: string) => void;
   onCancel: () => void;
 }) {
@@ -76,20 +92,20 @@ function RewriteForm({
           rows={2}
           autoresize
           dir="auto"
-          disabled={writing}
+          disabled={busy}
           autoFocus
         />
         <Flex align="center" justify="space-between" gap="3" wrap="wrap">
           <Text fontSize="12px" color="fg.muted">
-            Replaces this piece only. Counts as one of your monthly generations.
+            Replaces this piece only. If it can&apos;t be written, it&apos;s free.
           </Text>
           <Flex gap="2" ms="auto">
             <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={writing}>
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={writing}>
+            <Button type="submit" size="sm" disabled={busy}>
               {writing ? <Spinner size="xs" /> : <PenLine size={14} />}
-              {writing ? "Writing…" : "Rewrite"}
+              {writing ? "Writing…" : `Rewrite · ${ONE_PRICE}`}
             </Button>
           </Flex>
         </Flex>
@@ -113,7 +129,7 @@ function FormatPane({
   asset: ContentAsset | undefined;
   /** This format is being written now. */
   writing: boolean;
-  /** Any format is being written now. */
+  /** Nothing new can be asked for now: a format is being written, or the pieces could not be read. */
   busy: boolean;
   canWrite: boolean;
   rewriteOpen: boolean;
@@ -129,7 +145,7 @@ function FormatPane({
         {canWrite ? (
           <Button size="sm" onClick={() => onWrite()} disabled={busy}>
             {writing ? <Spinner size="xs" /> : <PenLine size={14} />}
-            {writing ? "Writing…" : "Write it"}
+            {writing ? "Writing…" : `Write it · ${ONE_PRICE}`}
           </Button>
         ) : null}
       </Stack>
@@ -153,7 +169,7 @@ function FormatPane({
         </Flex>
       </Flex>
       {canWrite && rewriteOpen ? (
-        <RewriteForm type={type} writing={busy} onSubmit={onWrite} onCancel={() => onRewriteOpen(false)} />
+        <RewriteForm type={type} writing={writing} busy={busy} onSubmit={onWrite} onCancel={() => onRewriteOpen(false)} />
       ) : null}
       <Box maxW="68ch" w="full" mx="auto" opacity={writing ? 0.55 : 1} transition="opacity 160ms ease" aria-busy={writing}>
         <ContentAssetView asset={asset} />
@@ -183,7 +199,8 @@ export function ContentSuitePanel({
   const { confirm, dialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<TextOutputType>("blog_post");
-  const [rewriting, setRewriting] = useState<TextOutputType | null>(null);
+  /** The piece the open form is about. The form closes when that piece is replaced, so its note can't be spent on another. */
+  const [rewriting, setRewriting] = useState<string | null>(null);
 
   const key = api ? contentSuiteKey(api.scope, projectId) : null;
   const list = useQuery({
@@ -201,53 +218,60 @@ export function ContentSuitePanel({
   });
   const assets = list.data ?? NO_ASSETS;
   const loading = transcriptReady && list.isPending;
-  const loadError = list.isError ? "Could not load repurposed content." : null;
 
   const generate = useMutation({
     mutationFn: async (request: GenerateContentSuiteRequest) => {
       const { projects, queryClient, scope } = requireClipApi(api);
       const response = await projects.projects[":id"]["content-suite"].$post({ param: { id: projectId }, json: request });
       const generated = await response.json();
-      queryClient.setQueryData<ContentAsset[]>(contentSuiteKey(scope, projectId), (current) =>
-        withWritten(current ?? NO_ASSETS, generated.assets as ContentAsset[]),
-      );
-      return generated.failed as TextOutputType[];
+      const queryKey = contentSuiteKey(scope, projectId);
+      // A read that began before the pieces were saved must not put the old ones back.
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData<ContentAsset[]>(queryKey, (current) => withWritten(current ?? NO_ASSETS, generated.assets as ContentAsset[]));
+      return generated;
     },
     onMutate: () => setError(null),
-    onSuccess: (failed) => {
+    onSuccess: ({ failed, credits }) => {
       setRewriting(null);
-      if (failed.length > 0) {
-        setError(`Could not write: ${failed.map((type) => TEXT_OUTPUT_TYPE_LABELS[type]).join(", ")}. The other pieces are ready.`);
-      }
+      if (failed.length > 0) setError(missingFormats(failed, credits));
     },
     onError: (failure) => {
       if (isApiError(failure) && failure.status === 402) {
         const prompt = upgradePromptFromFailure(browserFailureFromApiError(failure));
         if (prompt) openUpgrade(prompt);
       }
-      setError(clipActionErrorCopy(failure, "Could not generate repurposed content."));
-      // The pieces may have been written even though the answer was lost.
+      setError(clipActionErrorCopy(failure, "The connection was lost while writing. Reload in a minute to see if it finished. You only pay for pieces that were saved."));
       if (failureNeedsStateRefetch(failure)) void list.refetch();
+    },
+    // After a refusal too: it says what is left, and the balance on the page has to agree.
+    onSettled: () => {
+      if (api) void invalidateWorkspaceUsage(api.queryClient, api.scope);
     },
   });
   const generating = generate.isPending;
+  /** A request names the pieces it replaces, so none can be made until they have been read. */
+  const busy = generating || !list.isSuccess;
   const writing: readonly TextOutputType[] = generating ? generate.variables.types : [];
   const writingAll = writing.length > 1;
-  const shownError = error ?? loadError;
   const written = assets.length > 0;
 
   if (!transcriptReady) return null;
+
+  /** Writes from the pieces on the screen now: the server refuses, free, if they have changed. */
+  function write(types: readonly TextOutputType[], note?: string) {
+    generate.mutate({ types: [...types], replaces: contentVersions(assets), ...(note ? { note } : {}) });
+  }
 
   async function generateAll() {
     if (written) {
       const agreed = await confirm({
         title: "Write every format again?",
-        description: "This replaces all the pieces below. To change only one, open it and choose Rewrite.",
-        confirmLabel: "Regenerate",
+        description: `This writes all six formats again for ${SET_PRICE} and replaces the pieces below. A format that fails keeps its old piece and costs 1 credit less. To change only one, open it and choose Rewrite for ${ONE_PRICE}.`,
+        confirmLabel: `Regenerate · ${SET_PRICE}`,
       });
       if (!agreed) return;
     }
-    generate.mutate({ types: [...ALL_TEXT_OUTPUT_TYPES] });
+    write(ALL_TEXT_OUTPUT_TYPES);
   }
 
   return (
@@ -260,17 +284,17 @@ export function ContentSuitePanel({
           !canEdit ? null : planRequirement !== null && upgrade?.tier ? (
             <LockedButton size="sm" variant={written ? "subtle" : "solid"} prompt={upgrade}>
               <Sparkles size={14} />
-              {written ? "Regenerate" : "Generate assets"}
+              {written ? "Regenerate" : "Generate all six"}
             </LockedButton>
           ) : (
             <Button
               size="sm"
               variant={written ? "subtle" : "solid"}
               onClick={() => void generateAll()}
-              disabled={generating || loading || planRequirement !== null}
+              disabled={busy || planRequirement !== null}
             >
               {writingAll ? <Spinner size="xs" /> : <Sparkles size={14} />}
-              {writingAll ? "Generating…" : written ? "Regenerate" : "Generate assets"}
+              {writingAll ? "Generating…" : `${written ? "Regenerate" : "Generate all six"} · ${SET_PRICE}`}
             </Button>
           )
         }
@@ -278,7 +302,13 @@ export function ContentSuitePanel({
 
       {canEdit ? <PlanLimitNotice message={planRequirement} upgrade={upgrade} /> : null}
 
-      {shownError ? (
+      {canEdit && planRequirement === null && !written && list.isSuccess ? (
+        <Text mt="-3" fontSize="12px" color="fg.muted">
+          If a format fails, you pay 1 credit less. If nothing is written, it&apos;s free.
+        </Text>
+      ) : null}
+
+      {error || list.isError ? (
         <Flex
           role="alert"
           align="center"
@@ -290,7 +320,15 @@ export function ContentSuitePanel({
           py="3"
         >
           <AlertTriangle size={15} aria-hidden />
-          <Text fontSize="13px">{shownError}</Text>
+          <Stack gap="1" fontSize="13px">
+            {error ? <Text>{error}</Text> : null}
+            {list.isError ? <Text>Could not load repurposed content.</Text> : null}
+          </Stack>
+          {list.isError ? (
+            <Button size="xs" variant="ghost" ms="auto" flexShrink={0} onClick={() => void list.refetch()} disabled={list.isFetching}>
+              Load it again
+            </Button>
+          ) : null}
         </Flex>
       ) : null}
 
@@ -302,7 +340,7 @@ export function ContentSuitePanel({
         </Grid>
       ) : null}
 
-      {!loading && !written ? (
+      {list.isSuccess && !written ? (
         <Grid templateColumns={FORMAT_COLUMNS} gap="4">
           {ALL_TEXT_OUTPUT_TYPES.map((type) => (
             <FormatCard key={type} type={type} writing={writing.includes(type)} />
@@ -347,20 +385,24 @@ export function ContentSuitePanel({
               </Tabs.Trigger>
             ))}
           </Tabs.List>
-          {ALL_TEXT_OUTPUT_TYPES.map((type) => (
-            <Tabs.Content key={type} value={type} pt="4" pb="0">
-              <FormatPane
-                type={type}
-                asset={assets.find((asset) => asset.type === type)}
-                writing={writing.includes(type)}
-                busy={generating}
-                canWrite={canEdit && planRequirement === null}
-                rewriteOpen={rewriting === type}
-                onRewriteOpen={(next) => setRewriting(next ? type : null)}
-                onWrite={(note) => generate.mutate({ types: [type], ...(note ? { note } : {}) })}
-              />
-            </Tabs.Content>
-          ))}
+          {ALL_TEXT_OUTPUT_TYPES.map((type) => {
+            const asset = assets.find((candidate) => candidate.type === type);
+            const version = asset ? `${type} ${asset.updatedAt}` : null;
+            return (
+              <Tabs.Content key={type} value={type} pt="4" pb="0">
+                <FormatPane
+                  type={type}
+                  asset={asset}
+                  writing={writing.includes(type)}
+                  busy={busy}
+                  canWrite={canEdit && planRequirement === null}
+                  rewriteOpen={version !== null && rewriting === version}
+                  onRewriteOpen={(next) => setRewriting(next ? version : null)}
+                  onWrite={(note) => write([type], note)}
+                />
+              </Tabs.Content>
+            );
+          })}
         </Tabs.Root>
       ) : null}
       {dialog}

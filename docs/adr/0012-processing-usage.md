@@ -64,3 +64,14 @@ A dub costs 5 credits per started minute of the clip's edited length, inserted s
 - **A paid dub stays usable after a downgrade.** Its downloads and "Render again" need no plan feature.
 
 We rejected credits per minute of generated audio, because the price would only be known afterwards, and reuse across clips, because two clips rarely share the same words at the same times.
+
+## Amendment 2026-12-24: Repurpose shares the credits
+
+A Repurpose set of six written formats costs 5 credits at any video length, and one format costs 1, on Creator, Pro and Business (`contentCredits` in `packages/validators/src/pricing.ts`; owner decision 2026-12-24). The monthly counts of 30, 90 and 180 are gone. Debits live in `ContentCreditDebit`, one row per request, and `periodUsage` sums it with imports, cleanups and dubs. A request never occupies Processing Capacity.
+
+- **A failed format takes 1 credit off, and if no format is saved there is no charge.** Finishing a partly written set one format at a time therefore comes to the price of a whole one.
+- **Hold, write, settle.** One transaction reads execution admission, takes the exclusive Workspace usage lock, reads the plan again and holds the full price through `admitFeatureDebit`. The models write outside any transaction and without a Database Slot. A second transaction takes the lock again, requires an active Workspace and a live hold, settles the hold at what was written and saves the pieces. Every failure releases the hold.
+- **Holds expire instead of stranding.** The work runs inside one HTTP request, with no Workflow Run to recover it. A hold counts for four minutes, longer than the slowest request; an expired one can't settle, so its pieces aren't saved. The hourly `usage_reservations` sweep marks expired holds released. The route also hands the work to `waitUntil`, which lets it run for up to 30 seconds after the tab closes. Work cut off there is neither saved nor charged.
+- **A request names the pieces it replaces.** `replaces` carries the `updatedAt` of every piece on the person's screen, and the server compares it under the lock. A repeat after a lost response, or a click on an out-of-date screen, is refused with `content_changed` and costs nothing. While a hold is live, a second request for the same Project gets `content_generation_in_progress`.
+
+We rejected an idempotency key with stored receipts: it would cover the lost response but not a teammate's newer pieces, and `replaces` covers both. We rejected a price by video length: a set costs us $0.014 to $0.049, too little for a second price to be worth explaining.

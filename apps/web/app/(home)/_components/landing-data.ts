@@ -35,7 +35,7 @@ export const PLATFORMS: Array<{ id: PlatformId; name: string }> = [
 export const FAQS = [
   {
     q: "How do credits work?",
-    a: "Importing costs one credit for each started minute of video. A 60-minute episode uses 60 credits on every plan, however many clips Narriflow finds in it. Re-running, editing and exporting the same project is free. AI cleanup costs 1 credit, and dubbing 5 credits, for each started minute of a clip. Credits renew on the 1st of each month (UTC) and don't roll over.",
+    a: "Importing costs one credit for each started minute of video. A 60-minute episode uses 60 credits on every plan, however many clips Narriflow finds in it. Re-running, editing and exporting the same project is free. AI cleanup costs 1 credit, and dubbing 5 credits, for each started minute of a clip. Turning a video into six written formats costs 5 credits, however long it is. Credits renew on the 1st of each month (UTC) and don't roll over.",
   },
   {
     q: "Which videos can I bring?",

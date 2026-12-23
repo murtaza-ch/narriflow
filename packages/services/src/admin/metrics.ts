@@ -223,9 +223,10 @@ export function buildSeriesDays(dates: readonly string[], rows: SeriesRows): Adm
 }
 
 /**
- * Settled credit debits of a window, as `settledAt` and `seconds`: imported videos, AI speech cleanups and dubs,
- * the same three ledgers `ProcessingUsage` sums. `updatedAt` is never before `settledAt`, a cleanup only settles
- * before its `expiresAt`, and a dub within 45 minutes of `createdAt`; those are the indexed columns.
+ * Settled credit debits of a window, as `settledAt` and `seconds`: imported videos, AI speech cleanups, dubs
+ * and Repurpose requests, the same four ledgers `ProcessingUsage` sums. `updatedAt` is never before `settledAt`, a
+ * cleanup or a Repurpose request only settles before its `expiresAt`, and a dub within 45 minutes of `createdAt`;
+ * those are the indexed columns.
  */
 export function settledDebits(bounds: ReturnType<typeof sqlBounds>, workspaceId?: string): Prisma.Sql {
   const owned = workspaceId ? Prisma.sql`"workspaceId" = ${workspaceId}::uuid AND` : Prisma.empty;
@@ -237,7 +238,10 @@ export function settledDebits(bounds: ReturnType<typeof sqlBounds>, workspaceId?
       WHERE ${owned} state = 'settled' AND "expiresAt" >= ${bounds.from} AND ${settled}
     UNION ALL
     SELECT "settledAt", "debitSeconds" AS seconds FROM "DubCreditDebit"
-      WHERE ${owned} state = 'settled' AND "createdAt" >= ${bounds.from} - interval '1 day' AND ${settled}`;
+      WHERE ${owned} state = 'settled' AND "createdAt" >= ${bounds.from} - interval '1 day' AND ${settled}
+    UNION ALL
+    SELECT "settledAt", "debitSeconds" AS seconds FROM "ContentCreditDebit"
+      WHERE ${owned} state = 'settled' AND "expiresAt" >= ${bounds.from} AND ${settled}`;
 }
 
 export async function readAdminMetricsSeries(

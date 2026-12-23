@@ -9,15 +9,16 @@ import {
   contentChapterLines,
   contentClock,
   contentDraftSchemas,
+  contentVersions,
   generateContentSuiteRequestSchema,
   TEXT_OUTPUT_TYPE_LABELS,
 } from ".";
 
-const accepts = (request: unknown) => generateContentSuiteRequestSchema.safeParse(request).success;
+const accepts = (request: object) => generateContentSuiteRequestSchema.safeParse({ replaces: {}, ...request }).success;
 
 describe("what may be asked for", () => {
   test("no types means every format, and every format has a label", () => {
-    expect(generateContentSuiteRequestSchema.parse({}).types).toEqual([...ALL_TEXT_OUTPUT_TYPES]);
+    expect(generateContentSuiteRequestSchema.parse({ replaces: {} }).types).toEqual([...ALL_TEXT_OUTPUT_TYPES]);
     expect(Object.keys(TEXT_OUTPUT_TYPE_LABELS)).toEqual([...ALL_TEXT_OUTPUT_TYPES]);
   });
 
@@ -28,10 +29,19 @@ describe("what may be asked for", () => {
   });
 
   test("a note says what to change about one format", () => {
-    expect(generateContentSuiteRequestSchema.parse({ types: ["newsletter"], note: "  shorter " }).note).toBe("shorter");
+    expect(generateContentSuiteRequestSchema.parse({ types: ["newsletter"], note: "  shorter ", replaces: {} }).note).toBe("shorter");
     expect(accepts({ types: ["newsletter", "blog_post"], note: "shorter" })).toBe(false);
     expect(accepts({ note: "shorter" })).toBe(false);
     expect(accepts({ types: ["newsletter"], note: "x".repeat(CONTENT_REWRITE_NOTE_MAX + 1) })).toBe(false);
+  });
+
+  test("every request names the pieces it was made from, even when there are none", () => {
+    const updatedAt = "2026-12-24T10:00:00.000Z";
+    expect(contentVersions([{ type: "newsletter", updatedAt }])).toEqual({ newsletter: updatedAt });
+    expect(accepts({ replaces: contentVersions([{ type: "newsletter", updatedAt }]) })).toBe(true);
+    expect(accepts({ replaces: undefined })).toBe(false);
+    expect(accepts({ replaces: { newsletter_excerpt: updatedAt } })).toBe(false);
+    expect(accepts({ replaces: { newsletter: "yesterday" } })).toBe(false);
   });
 });
 

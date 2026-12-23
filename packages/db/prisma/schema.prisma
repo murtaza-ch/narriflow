@@ -1260,7 +1260,6 @@ model Workspace {
   reviewerOptOuts            ReviewerOptOut[]
   billingAccount             WorkspaceBillingAccount?
   outboundDeliveries         OutboundDelivery[]
-  contentGenerations         ContentGeneration[]
   creditGrants               WorkspaceCreditGrant[]
   limitOverrides             WorkspaceLimitOverride[]
   supportSessions            SupportSession[]
@@ -1289,20 +1288,6 @@ model WorkspaceClosureListing {
   /// False once the walk listed a key whose delete was already confirmed. That run cannot finish the Workspace.
   clean             Boolean
   updatedAt         DateTime  @updatedAt
-}
-
-/// One admitted content-suite call, counted against the Workspace's UTC
-/// calendar-month ceiling (`contentGenerationsPerMonth`). `ContentAsset` cannot
-/// serve: regenerating replaces a row, so repeated calls would not add up.
-/// A call the provider failed to answer deletes its row. No credits are charged.
-model ContentGeneration {
-  id          String   @id @default(uuid()) @db.Uuid
-  workspaceId String   @db.Uuid
-  createdAt   DateTime
-
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-
-  @@index([workspaceId, createdAt])
 }
 
 model WorkspaceBillingAccount {
@@ -4272,6 +4257,40 @@ model DubCreditDebit {
 
   @@index([workspaceId, periodStart, state])
   @@index([state, createdAt, id])
+}
+
+enum ContentCreditDebitState {
+  reserved
+  settled
+  released
+}
+
+/// The credits of one Repurpose request, a set or one format, held while the
+/// models write and settled in the transaction that saves the pieces, less one
+/// credit per failed format. A hold counts only until it expires, and a live one
+/// keeps a second request off the same Project. Counts toward the Workspace's
+/// monthly credits beside Processing Usage. IDs carry no foreign keys: deleting
+/// a Project or Workspace never refunds a settled debit.
+model ContentCreditDebit {
+  id           String                  @id @default(uuid()) @db.Uuid
+  workspaceId  String                  @db.Uuid
+  projectId    String                  @db.Uuid
+  actorUserId  String                  @db.Uuid
+  /// UTC month start of admission; settlement never moves it.
+  periodStart  DateTime
+  /// Whole credits in seconds (multiples of 60).
+  debitSeconds Int
+  state        ContentCreditDebitState @default(reserved)
+  expiresAt    DateTime
+  /// Bounded release reason.
+  reason       String?
+  createdAt    DateTime                @default(now())
+  settledAt    DateTime?
+  releasedAt   DateTime?
+
+  @@index([workspaceId, periodStart, state])
+  @@index([projectId, state])
+  @@index([state, expiresAt])
 }
 
 // --- Admin dashboard. Staff and target ids in audit rows are plain columns without foreign keys, so the

@@ -66,6 +66,8 @@ Credits reset on the UTC calendar month, not the Stripe renewal date. There is n
 
 A dub costs 5 credits for each started minute of the clip, with the same quarter-second tolerance. The credits are held when the dub is accepted, charged when its voice is ready, and given back when it fails for any reason (ADR 0012, amended 2026-12-24).
 
+A Repurpose set of six formats costs 5 credits at any video length, and one format costs 1. Each format that fails takes 1 credit off the set. The credits are held for at most four minutes while the models write and charged when the pieces are saved. If no format is saved, there is no charge.
+
 AI images are counted separately from credits. A known failure or cancellation before usable delivery releases the reservation; an unknown provider outcome keeps it reserved pending reconciliation. Free's lifetime image sample counts only requests admitted under the sample policy, so paid image history is never mistaken for trial use, and downgrading cannot grant a second sample. Fonts and Scene Templates keep their feature gates without count limits.
 
 The dedicated portal configuration must be active, disable `subscription_update`, allow payment-method updates and invoice history, cancel at period end, and return to the app's `/settings/billing`. Never expose seat quantity editing. Do not configure all six base prices in one portal catalog: Stripe rejects duplicate product/billing-interval choices. Plan changes belong to Workspace Billing, including subscriptions with separate seat items.

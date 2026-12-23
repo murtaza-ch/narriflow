@@ -220,12 +220,12 @@ describe("Dubbing panel", () => {
 });
 
 describe("Repurpose panel", () => {
-	test("a plan without repurposing shows a locked Generate assets", () => {
+	test("a plan without repurposing shows a locked Generate all six", () => {
 		const html = contentSuite({
 			planRequirement: "Content repurposing needs the Creator plan.",
 			upgrade: { tier: "creator", headline: "Upgrade to repurpose your videos" },
 		});
-		expect(html).toContain("Generate assets");
+		expect(html).toContain("Generate all six");
 		expect(html).toContain("(needs Creator)");
 	});
 
@@ -235,7 +235,7 @@ describe("Repurpose panel", () => {
 			planRequirement: "Content repurposing needs the Creator plan.",
 			upgrade: { tier: "creator", headline: "Upgrade to repurpose your videos" },
 		});
-		expect(html).not.toContain("Generate assets");
+		expect(html).not.toContain("Generate all six");
 		expect(html).not.toContain("needs the Creator plan");
 	});
 });

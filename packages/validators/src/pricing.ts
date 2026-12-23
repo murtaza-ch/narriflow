@@ -53,7 +53,7 @@ export const planFeatureSchema = z.enum([
 export type PlanFeature = z.infer<typeof planFeatureSchema>;
 
 export interface PlanLimits {
-  /** Credits per UTC calendar month: 1 per started minute of an import or an AI cleanup, `DUB_CREDITS_PER_MINUTE` per started minute of a dub. */
+  /** Credits per UTC calendar month: 1 per started minute of an import or an AI cleanup, `DUB_CREDITS_PER_MINUTE` per started minute of a dub, `contentCredits` per Repurpose request. */
   monthlyCredits: number;
   /** Longest single source video, in seconds of source media. */
   maxSourceSeconds: number;
@@ -77,8 +77,6 @@ export interface PlanLimits {
   autopilotRules: number;
   /** AI image generations: a lifetime sample on Free, a monthly count on paid plans. */
   generatedImages: { period: "lifetime" | "month"; count: number; concurrency: number };
-  /** Content-suite calls per UTC month: a whole set, or one format written again. No credits are charged. */
-  contentGenerationsPerMonth: number;
 }
 
 export interface PlanDefinition {
@@ -174,7 +172,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 0,
       autopilotRules: 0,
       generatedImages: { period: "lifetime", count: 1, concurrency: 1 },
-      contentGenerationsPerMonth: 0,
     },
   },
   creator: {
@@ -196,7 +193,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 3,
       autopilotRules: 0,
       generatedImages: { period: "month", count: 10, concurrency: 2 },
-      contentGenerationsPerMonth: 30,
     },
   },
   pro: {
@@ -218,7 +214,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 6,
       autopilotRules: 3,
       generatedImages: { period: "month", count: 30, concurrency: 4 },
-      contentGenerationsPerMonth: 90,
     },
   },
   business: {
@@ -240,7 +235,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 20,
       autopilotRules: 10,
       generatedImages: { period: "month", count: 60, concurrency: 4 },
-      contentGenerationsPerMonth: 180,
     },
   },
 };
@@ -490,24 +484,6 @@ export function libraryFontRequirement(
 }
 
 /**
- * Why `tier` has no content-suite call left this UTC month after `used`, or
- * `null` while it does. The offered tier is the cheapest with room for one more.
- */
-export function contentGenerationRequirement(
-  tier: string | null | undefined,
-  used: number,
-): { requiredTier: PricingTier | null; max: number; message: string } | null {
-  const max = planDefinition(tier).limits.contentGenerationsPerMonth;
-  if (used < max) return null;
-  const requiredTier = lowestTier((plan) => plan.limits.contentGenerationsPerMonth > used);
-  return {
-    requiredTier,
-    max,
-    message: `This plan includes ${max} content generations a month, and they renew on the 1st (UTC).${requiredTier ? ` ${PLAN_CATALOG[requiredTier].name} includes more.` : ""}`,
-  };
-}
-
-/**
  * Encoded audio ends a few frames after the track it came from: the real extraction
  * of a 60.000s MP4 measures 60.011s, and of a 3600.000s MP4, 3600.022s. A source
  * within this margin of a minute or a plan limit is that minute or limit.
@@ -538,6 +514,18 @@ export const DUB_MAX_CLIP_SECONDS = 3 * MINUTE;
 /** Credits for one new dub voice of `editedSeconds`, the clip's length after its cuts. */
 export function dubCredits(editedSeconds: number): number {
   return creditsForSourceSeconds(editedSeconds) * DUB_CREDITS_PER_MINUTE;
+}
+
+/** What one Repurpose set costs, however long the video is. */
+export const CONTENT_SET_CREDITS = 5;
+
+/**
+ * Credits for writing `asked` formats of which `failed` failed: 1 per format, at
+ * most a set's price, less 1 per failure. A set that was partly written and is
+ * finished one format at a time therefore costs what a whole one does.
+ */
+export function contentCredits(asked: number, failed = 0): number {
+  return Math.max(0, Math.min(CONTENT_SET_CREDITS, asked) - failed);
 }
 
 /** The UTC calendar month that owns usage admitted at `at`. */
@@ -633,7 +621,7 @@ export function planHighlights(tier: PricingTier): string[] {
         `${plural(limits.brandProfiles, "Brand Profile")}, ${plural(limits.brandTemplates, "custom template")}`,
         "Scenes, auto censor, transitions, and animations",
         `Publish and schedule to ${plural(limits.socialDestinations, "social account")}`,
-        "Blog, X, LinkedIn, newsletter and show-notes repurposing",
+        `Repurposing into six written formats, ${CONTENT_SET_CREDITS} credits a set`,
         `${limits.generatedImages.count} AI images / month`,
       ];
     case "pro":
@@ -702,8 +690,8 @@ function perTier(value: (plan: PlanDefinition) => string | boolean): Record<Pric
   ) as Record<PricingTier, string | boolean>;
 }
 
-function countOrNo(count: number, suffix = ""): string | boolean {
-  return count > 0 ? `${count.toLocaleString("en-US")}${suffix}` : false;
+function countOrNo(count: number): string | boolean {
+  return count > 0 ? count.toLocaleString("en-US") : false;
 }
 
 /** The full plan comparison, derived from the catalog for the pricing page. */
@@ -765,7 +753,10 @@ export function planComparison(): PlanComparisonGroup[] {
           ),
         },
         { label: "Voice-over dubbing", values: perTier((plan) => (plan.features.dubbing ? `${DUB_CREDITS_PER_MINUTE} credits / clip minute` : false)) },
-        { label: "Blog, X, LinkedIn, newsletter and show-notes repurposing", values: perTier((plan) => countOrNo(plan.limits.contentGenerationsPerMonth, " / month")) },
+        {
+          label: "Blog, X, LinkedIn, newsletter, show notes and quotes from a video",
+          values: perTier((plan) => (plan.features["content.repurposing"] ? `${CONTENT_SET_CREDITS} credits / set` : false)),
+        },
         { label: "AI post titles, descriptions, hashtags", values: feature("publishing.assistedCopy") },
       ],
     },

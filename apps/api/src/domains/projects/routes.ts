@@ -30,6 +30,7 @@ import {
   transcriptViewQuerySchema,
 } from "@narriflow/validators/api/projects";
 import { createRouteApp, getActor } from "../../http/admission";
+import type { AfterResponse } from "../../http/after-response";
 import { getIdempotencyKey, requireIdempotencyKey } from "../../http/idempotency";
 import { validate } from "../../http/route";
 import { uuidParams } from "../platform/params";
@@ -59,6 +60,7 @@ export interface ProjectsRouteDeps extends ProjectReadDeps {
   getProjectFinishing: typeof getProjectFinishing;
   getProcessingUsage: typeof getProcessingUsage;
   presignDownloadUrl: typeof presignDownloadUrl;
+  afterResponse: AfterResponse;
 }
 
 /** A Project another request deleted first: the end state a delete wants already holds. */
@@ -287,9 +289,10 @@ export function createProjectsRoutes(deps: ProjectsRouteDeps) {
       "/projects/:id/content-suite",
       validate("json", generateContentSuiteRequestSchema),
       async (c) => {
-        const { types, note } = c.req.valid("json");
-        const generated = await contentSuiteService.generate(getActor(c), c.req.param("id"), types, note || null);
-        return c.json(generated, 200);
+        const writing = contentSuiteService.generate(getActor(c), c.req.param("id"), c.req.valid("json"));
+        // Up to 30 more seconds when the tab closes while the models write. Work cut off there is neither saved nor charged.
+        deps.afterResponse(() => writing.catch(() => undefined), c);
+        return c.json(await writing, 200);
       },
     )
 

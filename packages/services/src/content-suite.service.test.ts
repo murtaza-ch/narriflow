@@ -1,48 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { reserveContentGeneration } from "./content-suite.service";
+import type { TextOutputType } from "@narriflow/validators";
+import { requireShownPieces } from "./content-suite.service";
 
-/** A stand-in for the table and its lock: the Prisma queries themselves are not run. */
-function fakeContentGenerations(rows: Date[]) {
-  const counts: Array<{ workspaceId: string; gte: Date }> = [];
-  const tx = {
-    $queryRaw: async () => [],
-    contentGeneration: {
-      count: async ({ where }: { where: { workspaceId: string; createdAt: { gte: Date } } }) => {
-        counts.push({ workspaceId: where.workspaceId, gte: where.createdAt.gte });
-        return rows.filter((createdAt) => createdAt >= where.createdAt.gte).length;
-      },
-      create: async ({ data }: { data: { createdAt: Date } }) => {
-        rows.push(data.createdAt);
-        return { id: `generation-${rows.length}` };
-      },
+const first = "2026-12-24T10:00:00.000Z";
+const second = "2026-12-24T10:05:00.000Z";
+
+/** A Project whose saved pieces are `saved`: format to the time it was last written. */
+function project(saved: Partial<Record<TextOutputType, string>>) {
+  return {
+    contentAsset: {
+      findMany: async ({ where }: { where: { type: { in: TextOutputType[] } } }) =>
+        where.type.in.flatMap((type) => (saved[type] ? [{ type, updatedAt: new Date(saved[type]) }] : [])),
     },
-  };
-  const prisma = { $transaction: async <T>(run: (client: typeof tx) => Promise<T>) => run(tx) };
-  return { prisma: prisma as never, rows, counts };
+  } as never;
 }
 
-describe("reserveContentGeneration", () => {
-  const now = new Date("2026-11-20T12:00:00.000Z");
+const changed = { code: "content_changed", kind: "conflict" };
 
-  test("counts only this UTC calendar month and refuses at the plan's ceiling", async () => {
-    const lastMonth = new Date("2026-10-31T23:59:59.999Z");
-    const world = fakeContentGenerations([lastMonth, ...Array.from({ length: 29 }, () => new Date("2026-11-02T00:00:00.000Z"))]);
-    expect(await reserveContentGeneration(world.prisma, "ws", "creator", now)).toBe("generation-31");
-    expect(world.counts[0]!.gte.toISOString()).toBe("2026-11-01T00:00:00.000Z");
-    const error = await reserveContentGeneration(world.prisma, "ws", "creator", now).catch((reason) => reason);
-    expect(error).toMatchObject({
-      code: "plan_limit_reached",
-      kind: "payment_required",
-      details: { limit: "contentGenerations", used: 30, max: 30, currentTier: "creator", requiredTier: "pro" },
-    });
-    expect(world.rows).toHaveLength(31);
+describe("a request says which pieces it replaces", () => {
+  test("the pieces on the screen are the saved ones: the request goes on", async () => {
+    await requireShownPieces(project({}), "p", ["blog_post", "x_thread"], {});
+    await requireShownPieces(project({ blog_post: first }), "p", ["blog_post", "x_thread"], { blog_post: first });
   });
 
-  test("the allowance renews on the first of the month, and the top plan offers no higher tier", async () => {
-    const world = fakeContentGenerations(Array.from({ length: 30 }, () => new Date("2026-10-15T00:00:00.000Z")));
-    await expect(reserveContentGeneration(world.prisma, "ws", "creator", now)).resolves.toBeTruthy();
-    const full = fakeContentGenerations(Array.from({ length: 180 }, () => new Date("2026-11-03T00:00:00.000Z")));
-    const error = await reserveContentGeneration(full.prisma, "ws", "business", now).catch((reason) => reason);
-    expect(error.details).toMatchObject({ limit: "contentGenerations", max: 180, requiredTier: null });
+  test("a repeated request, whose first answer was lost, is refused", async () => {
+    await expect(requireShownPieces(project({ blog_post: first }), "p", ["blog_post", "x_thread"], {})).rejects.toMatchObject(changed);
+    await expect(requireShownPieces(project({ blog_post: second }), "p", ["blog_post"], { blog_post: first })).rejects.toMatchObject(changed);
+  });
+
+  test("a piece that disappeared is refused, and one nobody asked for doesn't matter", async () => {
+    await expect(requireShownPieces(project({}), "p", ["blog_post"], { blog_post: first })).rejects.toMatchObject(changed);
+    await requireShownPieces(project({ blog_post: first, x_thread: second }), "p", ["blog_post"], { blog_post: first, x_thread: first });
   });
 });

@@ -25,6 +25,7 @@ import {
 import { readExecutionAdmission, assertExecutionAdmissionOpen, type ExecutionAdmission } from "./execution-admission";
 import type { MaintenancePage, MaintenancePageResult } from "./execution-maintenance";
 import { packageRunKeyPattern } from "./render-run-kind";
+import { releaseExpiredContentCredits } from "./content-credits";
 import { releaseStrandedDubCredits } from "./dub-credits";
 import { releaseExpiredSpeechCleanupHolds } from "./speech-cleanup-analysis";
 import { readWorkspaceLimits, WORKSPACE_LIMIT_OVERRIDE_SELECT, type WorkspaceLimits, workspaceLimits } from "./workspace-limits";
@@ -384,16 +385,16 @@ export class ProcessingUsage {
   }
 
   /** Settled and held seconds of one month, intakes plus Speech Cleanup
-   * Analyses and dubs, and its unrevoked credit grants, read in one snapshot. A
-   * cleanup hold counts only until it expires, so a crashed attempt stops
-   * holding credits before the sweep releases it. */
+   * Analyses, dubs and Repurpose requests, and its unrevoked credit grants, read
+   * in one snapshot. A cleanup or Repurpose hold counts only until it expires,
+   * so a crashed attempt stops holding credits before the sweep releases it. */
   private async periodUsage(db: Db, workspaceId: string, periodStart: Date) {
     const now = this.now();
     const rows = await db.$queryRaw<
       Array<{ settled: number; reserved: number; granted: number }>
     >`
-      SELECT (intake."settled" + cleanup."settled" + dubs."settled")::int AS "settled",
-        (intake."reserved" + cleanup."reserved" + dubs."reserved")::int AS "reserved", grants."granted"
+      SELECT (intake."settled" + cleanup."settled" + dubs."settled" + content."settled")::int AS "settled",
+        (intake."reserved" + cleanup."reserved" + dubs."reserved" + content."reserved")::int AS "reserved", grants."granted"
       FROM (
         SELECT COALESCE(SUM("settledSeconds") FILTER (WHERE "state" = 'settled'), 0) AS "settled",
           COALESCE(SUM("reservedSeconds") FILTER (WHERE "state" = 'reserved'), 0) AS "reserved"
@@ -410,6 +411,11 @@ export class ProcessingUsage {
         FROM "DubCreditDebit"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
       ) dubs, (
+        SELECT COALESCE(SUM("debitSeconds") FILTER (WHERE "state" = 'settled'), 0) AS "settled",
+          COALESCE(SUM("debitSeconds") FILTER (WHERE "state" = 'reserved' AND "expiresAt" > (${now}::timestamp)), 0) AS "reserved"
+        FROM "ContentCreditDebit"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
+      ) content, (
         SELECT COALESCE(SUM("credits"), 0)::int AS "granted"
         FROM "WorkspaceCreditGrant"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart} AND "revokedAt" IS NULL
@@ -419,8 +425,8 @@ export class ProcessingUsage {
   }
 
   /**
-   * Admits a feature debit (an AI cleanup or a dub) against the same
-   * monthly credits, in the caller's transaction. The caller read execution
+   * Admits a feature debit (an AI cleanup, a dub or a Repurpose request)
+   * against the same monthly credits, in the caller's transaction. The caller read execution
    * admission and holds the exclusive Workspace usage lock. Refuses a closed
    * admission, an inactive Workspace, and a debit above the remaining
    * credits (`credits_exhausted`); a zero debit is never refused for credits.
@@ -940,12 +946,14 @@ export class ProcessingUsage {
     tx: Tx,
     page: Pick<MaintenancePage, "cutoff" | "after" | "limit">,
   ): Promise<MaintenancePageResult> {
-    // Expired Speech Cleanup holds stopped counting at expiry; the first page
-    // of each sweep marks a bounded batch of them released, and gives back the
-    // credits of dubs that can no longer complete.
+    // Expired Speech Cleanup and Repurpose holds stopped counting at expiry; the
+    // first page of each sweep marks a bounded batch of them released, and gives
+    // back the credits of dubs that can no longer complete.
     if (!page.after) {
       const released = await releaseExpiredSpeechCleanupHolds(tx, { before: page.cutoff, now: this.now() });
       if (released > 0) console.warn(JSON.stringify({ level: "info", message: "speech_cleanup_holds_released", released }));
+      const content = await releaseExpiredContentCredits(tx, { before: page.cutoff, now: this.now() });
+      if (content > 0) console.warn(JSON.stringify({ level: "info", message: "content_credits_released", released: content }));
       const dubs = await releaseStrandedDubCredits(tx, this.now());
       if (dubs > 0) console.warn(JSON.stringify({ level: "info", message: "dub_credits_released", released: dubs }));
     }

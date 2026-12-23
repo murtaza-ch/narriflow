@@ -279,13 +279,6 @@ export function upgradePromptFromFailure(
         highlight: `${images} AI images ${period === "month" ? "a month" : "to try"}`,
       };
     }
-    if (limit === "contentGenerations") {
-      return {
-        tier: required,
-        headline,
-        highlight: `${plan.limits.contentGenerationsPerMonth} content generations a month`,
-      };
-    }
     return null;
   }
 

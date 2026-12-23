@@ -204,19 +204,13 @@ describe("upgradePromptFromFailure", () => {
     expect(upgradePromptFromFailure({ ...failure, details: { ...failure.details, currentTier: "business", requiredTier: null } })).toBeNull();
   });
 
-  test("offers the next tier for a spent monthly content allowance; a limit the catalog no longer has offers nothing", () => {
+  test("a limit the catalog no longer has offers nothing", () => {
     expect(
       upgradePromptFromFailure({
         error: "plan_limit_reached",
         details: { currentTier: "creator", requiredTier: "pro", limit: "audioAssets", used: 10, max: 10 },
       }),
     ).toBeNull();
-    expect(
-      upgradePromptFromFailure({
-        error: "plan_limit_reached",
-        details: { currentTier: "creator", requiredTier: "pro", limit: "contentGenerations", used: 30, max: 30 },
-      }),
-    ).toMatchObject({ tier: "pro", highlight: "90 content generations a month" });
   });
 
   test("has no prompt when no tier lifts the limit or details are malformed", () => {

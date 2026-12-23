@@ -19,6 +19,7 @@ import { socialService } from "@narriflow/services/social.service";
 import { workspaceLibraryService } from "@narriflow/services/workspace-library.service";
 import { workspaceService } from "@narriflow/services/workspace.service";
 import type { ApiConfig } from "../../config";
+import { afterResponse } from "../../http/after-response";
 import type { ProjectsRouteDeps } from "./routes";
 import type { ProjectsWebhookDeps } from "./webhooks";
 
@@ -41,6 +42,7 @@ export function createProjectsRouteDeps(_config: ApiConfig): ProjectsRouteDeps {
     getProcessingUsage,
     presignDownloadUrl,
     readRetentionPlanEnded,
+    afterResponse,
   };
 }
 

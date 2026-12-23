@@ -369,7 +369,7 @@ The durable obligation left by a completed Ingest Job to admit post-ingest gener
 _Avoid_: Generation callback, best-effort trigger, ready with no clips
 
 **Credit**:
-The unit of a Workspace's monthly Processing Usage allowance. An import costs one per started minute of source video, counted per video, so a 1-second video uses 1 credit and a 61-second video uses 2. An AI speech cleanup costs one, and a dub five, per started minute of the clip. The whole source is charged whatever window is processed. Each plan includes a number of credits per UTC calendar month; they renew at 00:00 UTC on the first and don't roll over. Retrying or regenerating the same Project is free; a new import is charged.
+The unit of a Workspace's monthly Processing Usage allowance. An import costs one per started minute of source video, counted per video, so a 1-second video uses 1 credit and a 61-second video uses 2. An AI speech cleanup costs one, and a dub five, per started minute of the clip. A Repurpose set costs five and one written format one, at any length. The whole source is charged whatever window is processed. Each plan includes a number of credits per UTC calendar month; they renew at 00:00 UTC on the first and don't roll over. Retrying or regenerating the same Project is free; a new import is charged.
 _Avoid_: Processing minutes, minute quota, token, generation credit
 
 **Processing Usage Reservation**:
@@ -379,6 +379,10 @@ _Avoid_: Quota row, usage counter, minutes balance, credit balance
 **Dub Credit Debit**:
 The credits of one dub that makes a new voice: 5 per started minute of the clip's edited length, from the same monthly allowance as Processing Usage Reservations. It is held when the dub is accepted, charged when the voice is ready and released when the dub fails, a lost provider answer included. A dub of the same clip that says the same words at the same times in the same language and voice plays the first dub's voice and has no debit.
 _Avoid_: Dub allowance, dub quota
+
+**Content Credit Debit**:
+The credits of one Repurpose request, from the same monthly allowance as Processing Usage Reservations: 5 for a set of six written formats and 1 for a single format, less 1 for each format that fails (`contentCredits`). It is held while the models write, for at most four minutes, and charged in the transaction that saves the pieces. A request that writes nothing, runs too long or finds its Workspace suspended or its Project gone releases it. While a hold is live, no other request can write for the same Project.
+_Avoid_: Content generation, generation allowance, repurposing quota
 
 **Speech Cleanup Analysis**:
 One AI speech cleanup of one subject: a transcript's content inside one clip window under one contract version. One row is the credit hold, the receipt and the cached result. It costs one Credit per started minute of the window, from the same monthly allowance as Processing Usage Reservations but never Processing Capacity. A repeat of a settled subject replays its result free, even at zero balance; changing the level or the bad-take toggle never re-runs it. Every completed analysis keeps its debit, even when it finds nothing to remove and whatever levels asked for it; a fallback (provider failure, timeout, late, invalid or over-limit answer, clip changed) releases its hold and costs nothing, and input the model is never asked about (an empty window, too long) takes no hold. At generation a clip charges when it gets its AI row, even with zero AI cuts, and never when it falls back to Rule-based cuts. A Studio hold counts for about a minute, a generation hold until 10 s after the parent command's timeout: settle and release compare its attempt token, an expired hold stops counting at once and the hourly sweep releases it. A row settled at generation points to the clip it settled with. Settled rows survive clip and Project deletion.

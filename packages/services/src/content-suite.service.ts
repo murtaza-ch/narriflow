@@ -1,29 +1,36 @@
 import { readServiceEnvironment } from "./runtime-environment";
-import { requireExecutionAdmissionOpen } from "./execution-admission";
+import { readExecutionAdmission } from "./execution-admission";
 import { accessibleProjectWhere } from "./project-access";
 import type { ActorScope } from "./actor-scope";
-import { getPrismaClient } from "@narriflow/db/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { getPrismaClient, releaseDatabaseClient } from "@narriflow/db/client";
 import {
   ALL_TEXT_OUTPUT_TYPES,
-  contentGenerationRequirement,
-  processingPeriodStart,
-  resolvePricingTier,
   contentAssetSchema,
+  contentCredits,
   transcriptUtteranceSchema,
   type ContentAsset,
+  type ContentVersions,
+  type GenerateContentSuiteRequest,
   type GeneratedContent,
   type TextOutputType,
 } from "@narriflow/validators";
+import { holdContentCredits, releaseContentCredits, settleContentCredits } from "./content-credits";
 import { OpenAiResponsesError, requestOpenAiText } from "./openai-responses";
+import { lockWorkspaceUsage, PROCESSING_USAGE_TRANSACTION, type ProcessingUsage } from "./processing-usage";
+import { getProcessingUsage } from "./processing-usage-runtime";
 import { workspaceService } from "./workspace.service";
-import { PlanRequirementError, requirePlanFeature } from "./plan-features";
+import { requirePlanFeature } from "./plan-features";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
-import { UnusableAnswerError, writeContentSuite, type AskContentModel, type ContentSuiteOutcome } from "./content-suite-writer";
+import { UnusableAnswerError, writeContentSuite, type AskContentModel, type ContentSuiteInput, type ContentSuiteOutcome } from "./content-suite-writer";
 
 const contentSuiteFailureCatalog = {
+  content_changed: "conflict",
+  content_generation_expired: "unavailable",
+  content_generation_in_progress: "conflict",
   database_unavailable: "unavailable",
   invalid_request: "invalid",
   not_found: "missing",
@@ -37,6 +44,9 @@ const contentSuiteFailureCatalog = {
 type ContentSuiteFailureCode = keyof typeof contentSuiteFailureCatalog;
 
 const contentSuiteSafeMessages: Record<ContentSuiteFailureCode, string> = {
+  content_changed: "These pieces changed since you opened them, so nothing was written or charged. Read the new ones first",
+  content_generation_expired: "Writing took too long, so nothing was saved or charged. Try again",
+  content_generation_in_progress: "This video is already being written. Try again in a few minutes",
   database_unavailable: "Content generation is temporarily unavailable",
   invalid_request: "Choose a supported content type. A note needs a piece that is already written",
   not_found: "Project not found",
@@ -85,37 +95,76 @@ function writingFailure(error: unknown): ContentSuiteError | null {
 const errorDetail = (error: unknown) => (error instanceof Error ? { error: error.name, reason: error.message } : { error: "unknown" });
 
 /**
- * Takes one of the Workspace's monthly content-suite calls (UTC calendar month,
- * no credits) or refuses with the upgrade-prompt failure. Counting and the
- * insert share one advisory lock per Workspace, so concurrent calls cannot both
- * take the last one.
+ * Runs one writing request on credits: holds the full price, writes, then
+ * charges for what was written in the transaction that saves it. Whatever
+ * throws gives the hold back. No database client is held while the models
+ * write: six of them serve a whole isolate (ADR 0034).
  */
-export async function reserveContentGeneration(
-  prisma: NonNullable<ReturnType<typeof getPrismaClient>>,
-  workspaceId: string,
-  pricingTier: string,
-  now: Date,
-): Promise<string> {
-  return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`content-generations:${workspaceId}`}, 0)) IS NULL AS "locked"`;
-    const used = await tx.contentGeneration.count({
-      where: { workspaceId, createdAt: { gte: processingPeriodStart(now) } },
-    });
-    const requirement = contentGenerationRequirement(pricingTier, used);
-    if (requirement) {
-      throw new PlanRequirementError({
-        code: "plan_limit_reached",
-        message: requirement.message,
-        currentTier: resolvePricingTier(pricingTier),
-        requiredTier: requirement.requiredTier,
-        limit: "contentGenerations",
-        used,
-        max: requirement.max,
-      });
+export async function writeOnCredits<Outcome extends { failed: readonly unknown[] }, Saved>(
+  deps: { database(): PrismaClient; usage(): Pick<ProcessingUsage, "admitFeatureDebit">; releaseDatabase(): Promise<void>; now(): Date },
+  request: { workspaceId: string; projectId: string; actorUserId: string; asked: number; subject: string },
+  steps: {
+    /** Refuses what may not start, under the Workspace usage lock. */
+    admit(tx: Prisma.TransactionClient): Promise<void>;
+    write(): Promise<Outcome>;
+    save(tx: Prisma.TransactionClient, outcome: Outcome): Promise<Saved>;
+  },
+): Promise<{ outcome: Outcome; saved: Saved; credits: number }> {
+  const { asked, subject, ...ids } = request;
+  const debitId = await deps.database().$transaction(async (tx) => {
+    const admission = await readExecutionAdmission(tx);
+    await lockWorkspaceUsage(tx, ids.workspaceId);
+    await steps.admit(tx);
+    return holdContentCredits(tx, deps.usage(), { ...ids, admission, subject, credits: contentCredits(asked), now: deps.now() });
+  }, PROCESSING_USAGE_TRANSACTION);
+  if (!debitId) throw new ContentSuiteError("content_generation_in_progress");
+  try {
+    await deps.releaseDatabase();
+    const outcome = await steps.write();
+    const credits = contentCredits(asked, outcome.failed.length);
+    const saved = await deps.database().$transaction(async (tx) => {
+      await lockWorkspaceUsage(tx, ids.workspaceId);
+      // A Workspace suspended, closed or restricted meanwhile pays nothing and gets nothing.
+      const workspace = await tx.workspace.findUnique({ where: { id: ids.workspaceId }, select: { status: true } });
+      if (workspace?.status !== "active") throw new ContentSuiteError("not_found");
+      if (!(await settleContentCredits(tx, { debitId, credits, now: deps.now() }))) throw new ContentSuiteError("content_generation_expired");
+      return steps.save(tx, outcome);
+    }, PROCESSING_USAGE_TRANSACTION);
+    return { outcome, saved, credits };
+  } catch (error) {
+    const reason = error instanceof ContentSuiteError ? error.code : error instanceof Error ? error.name : "unknown";
+    try {
+      await releaseContentCredits(deps.database(), { debitId, reason, now: deps.now() });
+    } catch {
+      // The hold stops counting when it expires.
     }
-    const row = await tx.contentGeneration.create({ data: { workspaceId, createdAt: now }, select: { id: true } });
-    return row.id;
-  });
+    throw error;
+  }
+}
+
+/** Refuses a request made from a screen that no longer shows the pieces it would replace. */
+export async function requireShownPieces(tx: Prisma.TransactionClient, projectId: string, types: readonly TextOutputType[], replaces: ContentVersions): Promise<void> {
+  const pieces = await tx.contentAsset.findMany({ where: { projectId, type: { in: [...types] } }, select: { type: true, updatedAt: true } });
+  const saved = new Map<string, string>(pieces.map(({ type, updatedAt }) => [type, updatedAt.toISOString()]));
+  if (types.some((type) => saved.get(type) !== replaces[type])) throw new ContentSuiteError("content_changed");
+}
+
+/** Writes the formats, and fails only when none of them could be written. */
+async function writeFormats(projectId: string, input: ContentSuiteInput, ask: AskContentModel): Promise<ContentSuiteOutcome> {
+  let outcome: ContentSuiteOutcome;
+  try {
+    outcome = await writeContentSuite(input, ask);
+  } catch (error) {
+    throw writingFailure(error) ?? error;
+  }
+  for (const { type, error } of outcome.failed) {
+    console.warn(JSON.stringify({ level: "warn", message: "content_suite_format_failed", projectId, type, ...errorDetail(error) }));
+  }
+  if (outcome.written.length === 0) {
+    const { error } = outcome.failed[0]!;
+    throw writingFailure(error) ?? error;
+  }
+  return outcome;
 }
 
 export class ContentSuiteService {
@@ -132,33 +181,16 @@ export class ContentSuiteService {
     return inShownOrder(rows.map(toSnapshot));
   }
 
-  /**
-   * Writes the formats asked for and replaces what the Project had of each.
-   * One format that is already written is written again from its current
-   * version, with `note` saying what to change. A format that fails is named in
-   * `failed` and keeps its old piece; the call fails only when none succeeds,
-   * and then it doesn't count against the month.
-   */
-  async generate(
-    scope: ActorScope,
-    projectId: string,
-    types: readonly TextOutputType[] = ALL_TEXT_OUTPUT_TYPES,
-    note: string | null = null,
-  ): Promise<GeneratedContent> {
+  /** What the writers need, read before any credit is held. */
+  private async readWriting(scope: ActorScope, projectId: string, types: readonly TextOutputType[], note: string | null): Promise<ContentSuiteInput> {
     const prisma = requirePrisma();
-    const actor = await workspaceService.requireActor(
-      scope.actorUserId,
-      scope.workspaceId,
-      "processing.consume",
-    );
-
+    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume");
     if (types.length === 0 || new Set(types).size !== types.length) throw new ContentSuiteError("invalid_request");
     const only = types.length === 1 ? types[0]! : null;
 
     const project = await prisma.project.findFirst({
       where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
       select: {
-        id: true,
         title: true,
         transcript: { select: { status: true, languageCode: true, durationSeconds: true, utterancesJson: true } },
         contentAssets: { where: { type: { in: only ? [only] : [] } }, select: contentAssetSelect },
@@ -175,12 +207,28 @@ export class ContentSuiteService {
     const utterances = transcript?.status === "completed" ? transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []) : [];
     if (!transcript || utterances.length === 0) throw new ContentSuiteError("transcript_not_ready");
 
+    return {
+      title: project.title,
+      durationSec: transcript.durationSeconds ?? utterances.at(-1)!.endSec,
+      languageCode: transcript.languageCode,
+      utterances,
+      types,
+      rewrite: current && { current, note },
+    };
+  }
+
+  /**
+   * Writes the formats asked for, on the Workspace's credits, and replaces what
+   * the Project had of each. One format that is already written is written again
+   * from its current version, with `note` saying what to change. A format that
+   * fails is named in `failed`, keeps its old piece and costs a credit less. The
+   * call fails only when none succeeds, and then it is free.
+   */
+  async generate(scope: ActorScope, projectId: string, { types, note, replaces }: GenerateContentSuiteRequest): Promise<GeneratedContent> {
+    const input = await this.readWriting(scope, projectId, types, note || null);
+
     const apiKey = readServiceEnvironment().OPENAI_API_KEY;
     if (!apiKey) throw new ContentSuiteError("openai_not_configured");
-
-    await prisma.$transaction(requireExecutionAdmissionOpen);
-    const generationId = await reserveContentGeneration(prisma, scope.workspaceId, actor.pricingTier, new Date());
-    const giveBack = () => prisma.contentGeneration.deleteMany({ where: { id: generationId } }).catch(() => undefined);
 
     const ask: AskContentModel = (call) => requestOpenAiText({
       apiKey,
@@ -194,41 +242,40 @@ export class ContentSuiteService {
       },
     });
 
-    let outcome: ContentSuiteOutcome;
-    try {
-      outcome = await writeContentSuite({
-        title: project.title,
-        durationSec: transcript.durationSeconds ?? utterances.at(-1)!.endSec,
-        languageCode: transcript.languageCode,
-        utterances,
-        types,
-        rewrite: current && { current, note },
-      }, ask);
-    } catch (error) {
-      await giveBack();
-      throw writingFailure(error) ?? error;
-    }
-
-    for (const { type, error } of outcome.failed) {
-      console.warn(JSON.stringify({ level: "warn", message: "content_suite_format_failed", projectId, type, ...errorDetail(error) }));
-    }
-    if (outcome.written.length === 0) {
-      await giveBack();
-      const { error } = outcome.failed[0]!;
-      throw writingFailure(error) ?? error;
-    }
-
-    const rows = await prisma.$transaction(
-      outcome.written.map(({ type, content }) =>
-        prisma.contentAsset.upsert({
-          where: { projectId_type: { projectId, type } },
-          create: { projectId, type, content },
-          update: { content },
-          select: contentAssetSelect,
-        }),
-      ),
+    const subject = types.length === 1
+      ? input.rewrite ? "Rewriting this piece" : "Writing this piece"
+      : types.length === ALL_TEXT_OUTPUT_TYPES.length ? "Writing all six formats" : "Writing these formats";
+    const { outcome, saved, credits } = await writeOnCredits(
+      { database: requirePrisma, usage: getProcessingUsage, releaseDatabase: releaseDatabaseClient, now: () => new Date() },
+      { workspaceId: scope.workspaceId, projectId, actorUserId: scope.actorUserId, asked: types.length, subject },
+      {
+        admit: async (tx) => {
+          // Read again under the lock: the plan may have changed since the request came in.
+          const { pricingTier } = await tx.workspace.findUniqueOrThrow({ where: { id: scope.workspaceId }, select: { pricingTier: true } });
+          requirePlanFeature(pricingTier, "content.repurposing");
+          await requireShownPieces(tx, projectId, types, replaces);
+        },
+        write: () => writeFormats(projectId, input, ask),
+        save: async (tx, { written }) => {
+          const project = await tx.project.findFirst({
+            where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+            select: { id: true },
+          });
+          if (!project) throw new ContentSuiteError("not_found");
+          const rows: ContentAssetRow[] = [];
+          for (const { type, content } of written) {
+            rows.push(await tx.contentAsset.upsert({
+              where: { projectId_type: { projectId, type } },
+              create: { projectId, type, content },
+              update: { content },
+              select: contentAssetSelect,
+            }));
+          }
+          return rows;
+        },
+      },
     );
-    return { assets: inShownOrder(rows.map(toSnapshot)), failed: outcome.failed.map(({ type }) => type) };
+    return { assets: inShownOrder(saved.map(toSnapshot)), failed: outcome.failed.map(({ type }) => type), credits };
   }
 }
 

@@ -61,7 +61,7 @@ export default function PricingPage() {
         animationFillMode="backwards"
       >
         <Text fontSize="13px" color="fg.muted">
-          Importing costs 1 credit for each started minute of video. AI cleanup costs 1, and dubbing 5, for each started minute of a clip. Editing and exporting are free. Credits renew on the 1st of each month (UTC) and don't roll over.
+          Importing costs 1 credit for each started minute of video. AI cleanup costs 1, and dubbing 5, for each started minute of a clip. A set of six written formats costs 5, at any video length. Editing and exporting are free. Credits renew on the 1st of each month (UTC) and don't roll over.
         </Text>
         <Link href="/settings/billing">
           <Text

@@ -59,6 +59,7 @@ Importing and uploading use the Workspace's credits, exactly as in the app. `GET
 - One credit is one started minute of source video, counted per video from its measured length: 1 second uses 1 credit, 60 seconds uses 1, and 61 seconds uses 2 (a quarter-second of measurement tolerance applies at each minute boundary). The whole video counts, even when you process only part of it. The per-video length limit also uses the measured length, so a video even a fraction of a second over the limit is refused.
 - Credits are reserved when Narriflow accepts the video and settled from its real length before transcription. A video that never starts processing gives its credits back.
 - AI cleanup and dubbing in the app spend the same credits: 1 and 5 for each started minute of the clip. A failed one gives its credits back.
+- Repurposing in the app spends them too: 5 for a set of six written formats, less 1 for each that fails, and 1 to write or rewrite a single format.
 - Credits renew at 00:00 UTC on the first of each month (`renewsAt`). Unused credits don't roll over.
 - Retrying or regenerating the same Project is free. Importing the same video again as a new Project uses credits again.
 - A video that needs more credits than are left is refused with `402 credits_exhausted`.

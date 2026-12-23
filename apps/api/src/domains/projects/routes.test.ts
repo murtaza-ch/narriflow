@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
+import { ContentSuiteError } from "@narriflow/services/content-suite.service";
 import { ExpectedDomainFailureError } from "@narriflow/services/expected-domain-failure";
 import { buildGenerationContentPack } from "@narriflow/validators";
 import { Hono } from "hono";
@@ -212,6 +213,55 @@ describe("project reads", () => {
     const response = await app.request(`/api/projects/${PROJECT_ID}/detail?tab=nonsense`, { headers: signedInHeaders });
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: "project_not_found" });
+  });
+});
+
+describe("Repurpose", () => {
+  const url = `/api/projects/${PROJECT_ID}/content-suite`;
+  const at = "2026-12-24T10:00:00.000Z";
+  const written = {
+    assets: [{ id: PROJECT_ID, projectId: PROJECT_ID, type: "blog_post", content: { title: "Opening night", body: "He came early." }, createdAt: at, updatedAt: at }],
+    failed: [], credits: 1,
+  };
+
+  test("writing is handed to waitUntil while it is still going on, and the answer waits for it", async () => {
+    const writing = Promise.withResolvers<typeof written>(), handed = Promise.withResolvers<void>();
+    const generate = mock(() => writing.promise);
+    const after: Promise<unknown>[] = [];
+    const app = projectsApp({
+      contentSuiteService: { generate },
+      afterResponse: (work: () => Promise<unknown>) => { after.push(work()); handed.resolve(); },
+    });
+    const replaces = { blog_post: at };
+    const answer = app.request(url, { method: "POST", headers: json, body: JSON.stringify({ types: ["blog_post"], note: "Shorter", replaces }) });
+    await handed.promise;
+    writing.resolve(written);
+    const response = await answer;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(written);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledWith(expect.anything(), PROJECT_ID, { types: ["blog_post"], note: "Shorter", replaces });
+    expect(await Promise.all(after)).toEqual([written]);
+  });
+
+  test("a refusal reaches the person once, and never as failed background work", async () => {
+    const refusal = new ContentSuiteError("content_changed");
+    const after: Promise<unknown>[] = [];
+    const app = projectsApp({
+      contentSuiteService: { generate: mock(async () => { throw refusal; }) },
+      afterResponse: (work: () => Promise<unknown>) => void after.push(work()),
+    });
+    const response = await app.request(url, { method: "POST", headers: json, body: JSON.stringify({ replaces: {} }) });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "content_changed", message: refusal.message });
+    expect(await Promise.all(after)).toEqual([undefined]);
+  });
+
+  test("a request that doesn't say what it replaces is refused before anything is written", async () => {
+    const generate = mock(async () => written);
+    const app = projectsApp({ contentSuiteService: { generate }, afterResponse: () => {} });
+    expect((await app.request(url, { method: "POST", headers: json, body: "{}" })).status).toBe(400);
+    expect(generate).not.toHaveBeenCalled();
   });
 });
 
