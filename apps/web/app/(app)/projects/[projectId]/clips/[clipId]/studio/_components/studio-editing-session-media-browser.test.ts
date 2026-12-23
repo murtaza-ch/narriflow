@@ -3,6 +3,7 @@ import {
   createBrowserStudioMediaAdapter,
   STUDIO_DECK_ATTRIBUTE,
   type StudioBrowserMediaAdapter,
+  type StudioOutputLatency,
 } from "./studio-editing-session-media-browser";
 import type {
   StudioMediaBinding,
@@ -12,8 +13,27 @@ import { FakeVideoElement } from "./studio-media-deck.fixture";
 
 const binding: StudioMediaBinding = { sessionGeneration: 2, mediaGeneration: 4 };
 
-function setup() {
-  const adapter = createBrowserStudioMediaAdapter();
+/** Headphones whose speaker runs `seconds` behind the media clock once playback wakes them. */
+function headphones(seconds: number): StudioOutputLatency & { awake: boolean } {
+  return {
+    awake: false,
+    wake() {
+      this.awake = true;
+    },
+    sleep() {
+      this.awake = false;
+    },
+    close() {
+      this.awake = false;
+    },
+    seconds() {
+      return this.awake ? seconds : 0;
+    },
+  };
+}
+
+function setup(latency: StudioOutputLatency = headphones(0)) {
+  const adapter = createBrowserStudioMediaAdapter(latency);
   const a = new FakeVideoElement();
   const b = new FakeVideoElement();
   const events: StudioMediaEvent[] = [];
@@ -37,8 +57,8 @@ function load(adapter: StudioBrowserMediaAdapter, over: { mediaTimeSec?: number;
 }
 
 /** Both decks loaded, the standby parked and settled on 10 for a cut at 9, the active deck playing from 7. */
-async function playingTowardCut() {
-  const view = setup();
+async function playingTowardCut(latency?: StudioOutputLatency) {
+  const view = setup(latency);
   load(view.adapter);
   view.a.loadMetadata();
   view.a.settleSeek();
@@ -193,6 +213,53 @@ describe("browser media adapter", () => {
     a.advance(1);
     b.advance(0.5);
     expect(events).toEqual([{ type: "time", binding, mediaTimeSec: 10.5 }]);
+  });
+
+  // A cut "Like," was heard after Apply on AirPods: the hand-off ran on the cut's frame, but the speaker was 0.2 s
+  // behind the media clock, so the removed word had already been sent.
+  test("the active deck goes silent once the audio on its way to the speaker reaches the cut", async () => {
+    const { adapter, a, b, events } = await playingTowardCut(headphones(0.2));
+    b.settleSeek();
+    a.advance(1.7, false);
+    adapter.tick(0);
+    expect(a.muted).toBe(false);
+    a.advance(0.12, false);
+    adapter.tick(16);
+    // 8.82 s heard: 9 s, the cut, is already on its way. The picture keeps playing to the cut.
+    expect(a.muted).toBe(true);
+    expect(a.paused).toBe(false);
+    expect(events).toEqual([]);
+    a.advance(0.175, false);
+    adapter.tick(32);
+    expect(events.map((event) => event.type)).toEqual(["played", "handoff"]);
+    expect(b.muted).toBe(false);
+    expect(b.volume).toBe(0.8);
+  });
+
+  test("a seek away from the cut, or a moved cut, brings the sound back", async () => {
+    const { adapter, a } = await playingTowardCut(headphones(0.2));
+    a.advance(1.85, false);
+    adapter.tick(0);
+    expect(a.muted).toBe(true);
+    adapter.command({ type: "seek", binding, mediaTimeSec: 3 });
+    expect(a.muted).toBe(false);
+    a.currentTime = 8.85;
+    adapter.tick(16);
+    expect(a.muted).toBe(true);
+    adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 12, resumeAtMediaTimeSec: 13 } });
+    expect(a.muted).toBe(false);
+  });
+
+  test("the person's own mute stays on, and without a known latency nothing is silenced", async () => {
+    const quiet = await playingTowardCut(headphones(0));
+    quiet.a.advance(1.95, false);
+    quiet.adapter.tick(0);
+    expect(quiet.a.muted).toBe(false);
+    const muted = await playingTowardCut(headphones(0.2));
+    muted.adapter.command({ type: "set-audio", binding, muted: true, volume: 0.8 });
+    muted.a.advance(0.5, false);
+    muted.adapter.tick(0);
+    expect(muted.a.muted).toBe(true);
   });
 
   test("a standby still seeking holds the active deck on its last kept frame and hands off on seeked", async () => {

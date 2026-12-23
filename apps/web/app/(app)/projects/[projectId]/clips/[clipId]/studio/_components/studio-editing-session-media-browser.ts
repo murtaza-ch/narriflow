@@ -97,6 +97,50 @@ function disposeElement(element: HTMLVideoElement | null): void {
 const intervalOrNull = (seconds: number): number | null =>
   seconds > MIN_INTERVAL_SEC && seconds < MAX_INTERVAL_SEC ? seconds : null;
 
+/**
+ * How far the speaker runs behind a media element's clock. A media element reports the time being heard, but the
+ * audio up to this far past it has already left for the device: on Bluetooth headphones 150–250 ms, enough to play a
+ * short cut word in full after the hand-off. Zero where the browser does not say (Safari), which keeps the hand-off as
+ * it was.
+ */
+export interface StudioOutputLatency {
+  /** Inside the play gesture: start measuring. */
+  wake(): void;
+  /** Playback stopped: release the audio device. */
+  sleep(): void;
+  /** Leaving the Studio. */
+  close(): void;
+  seconds(): number;
+}
+
+/** Reads the default output device's latency from a Web Audio context the play click starts. */
+export function browserOutputLatency(): StudioOutputLatency {
+  let context: AudioContext | null = null;
+  return {
+    wake() {
+      if (typeof AudioContext === "undefined") return;
+      if (!context || context.state === "closed") {
+        try {
+          context = new AudioContext();
+        } catch {
+          return;
+        }
+      }
+      void context.resume().catch(() => undefined);
+    },
+    sleep() {
+      if (context?.state === "running") void context.suspend().catch(() => undefined);
+    },
+    close() {
+      void context?.close().catch(() => undefined);
+      context = null;
+    },
+    seconds() {
+      return context?.state === "running" ? context.outputLatency || 0 : 0;
+    },
+  };
+}
+
 class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
   private readonly decks: [Deck, Deck] = [emptyDeck(), emptyDeck()];
   private activeIndex: StudioMediaDeckIndex = 0;
@@ -117,6 +161,8 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
   private frameDurationSec = DEFAULT_FRAME_DURATION_SEC;
   private displayIntervalSec = DEFAULT_DISPLAY_INTERVAL_SEC;
   private lastTickNow: number | null = null;
+
+  constructor(private readonly outputLatency: StudioOutputLatency) {}
 
   subscribe(listener: (event: StudioMediaEvent) => void): () => void {
     this.listener = listener;
@@ -144,6 +190,11 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
   }
 
   command(command: StudioMediaCommand): void {
+    this.applyCommand(command);
+    this.syncCutSilence();
+  }
+
+  private applyCommand(command: StudioMediaCommand): void {
     if (command.type === "load") {
       this.latestLoad = command;
       this.binding = command.binding;
@@ -158,6 +209,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
       return;
     }
     if (command.type === "unload") {
+      this.outputLatency.close();
       this.latestLoad = null;
       this.binding = command.binding;
       this.armed = null;
@@ -210,6 +262,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
         if (this.latestLoad?.playing && active.paused && this.active().metadata) this.playActive(command.binding);
         return;
       case "play":
+        this.outputLatency.wake();
         this.primeStandby();
         if (!active || this.holding) return;
         this.playActive(command.binding);
@@ -217,6 +270,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
       case "pause":
         this.holding = false;
         this.transitionGeneration += 1;
+        this.outputLatency.sleep();
         active?.pause();
         return;
       case "set-rate":
@@ -247,6 +301,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     this.lastTickNow = nowMs;
     if (!this.latestLoad || !bindingsEqual(this.latestLoad.binding, this.binding)) return null;
     this.checkCut();
+    this.syncCutSilence();
     const active = this.active();
     if (!active.element || !active.metadata) return null;
     const currentTime = active.element.currentTime;
@@ -393,6 +448,25 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     return this.displayIntervalSec * (this.latestLoad?.rate ?? 1);
   }
 
+  /**
+   * Silences the active deck from the moment the audio already on its way to the speaker reaches the armed cut, so
+   * no removed sound is heard while the picture still cuts on its frame. Every other moment plays the session's audio.
+   */
+  private syncCutSilence(): void {
+    const load = this.latestLoad;
+    const element = this.active().element;
+    if (!load || !element) return;
+    const target = this.armed;
+    const leadSec = this.outputLatency.seconds() * load.rate;
+    const silent =
+      target !== null &&
+      leadSec > 0 &&
+      element.currentTime >= target.cutAtMediaTimeSec - leadSec - this.cutLeadSec() &&
+      element.currentTime <= target.cutAtMediaTimeSec;
+    const muted = load.muted || silent;
+    if (element.muted !== muted) element.muted = muted;
+  }
+
   /** Runs the hand-off when the active deck reaches the armed cut (on every display tick and media time update). */
   private checkCut(): void {
     const target = this.armed;
@@ -501,6 +575,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     this.presentedMediaTime = null;
     this.lastDisplayMediaTime = target.resumeAtMediaTimeSec;
     active.currentTime = target.resumeAtMediaTimeSec;
+    this.syncCutSilence();
     if (this.latestLoad?.playing && active.paused) this.playActive(binding);
     this.emit({ type: "handoff", binding, mediaTimeSec: target.resumeAtMediaTimeSec });
   }
@@ -573,6 +648,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
       }
       // The display clock's frames stop in a hidden tab; media time updates still reach the cut.
       this.checkCut();
+      this.syncCutSilence();
     };
     const onError = () => {
       if (!current()) return;
@@ -634,6 +710,8 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
   }
 }
 
-export function createBrowserStudioMediaAdapter(): StudioBrowserMediaAdapter {
-  return new BrowserStudioMediaAdapter();
+export function createBrowserStudioMediaAdapter(
+  outputLatency: StudioOutputLatency = browserOutputLatency(),
+): StudioBrowserMediaAdapter {
+  return new BrowserStudioMediaAdapter(outputLatency);
 }
