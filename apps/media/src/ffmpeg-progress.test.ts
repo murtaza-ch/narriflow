@@ -20,7 +20,7 @@ describe("ffmpegProgressReader", () => {
 });
 
 describe("renderProgressReporter", () => {
-  test("sends a rise of 10 points at least 5 s apart, one at a time, at most three times", async () => {
+  test("sends a rise of 10 points at least 5 s apart, then 15 s after the third, one at a time", async () => {
     let clock = 0;
     const sent: number[] = [];
     let release: () => void = () => {};
@@ -45,9 +45,28 @@ describe("renderProgressReporter", () => {
     await report(60);
     release();
     await Bun.sleep(0);
-    clock = 40_000;
-    await report(100);
+    clock = 44_000;
+    await report(80);
     expect(sent).toEqual([25, 40, 60]);
+    clock = 45_000;
+    await report(80);
+    expect(sent).toEqual([25, 40, 60, 80]);
+  });
+
+  test("a long encode reports to its end, and a short one sends no more than before", async () => {
+    const percents = async (encodeSec: number) => {
+      let clock = 0;
+      const sent: number[] = [];
+      const report = renderProgressReporter(async value => { sent.push(value); }, () => clock);
+      for (let second = 1; second <= encodeSec; second++) {
+        clock = second * 1_000;
+        await report(100 * second / encodeSec);
+        await Bun.sleep(0);
+      }
+      return sent;
+    };
+    expect(await percents(257)).toEqual([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+    expect((await percents(15)).length).toBe(3);
   });
 
   test("a failed send is dropped and the next one can go", async () => {

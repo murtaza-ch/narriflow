@@ -24,7 +24,7 @@ const projectRow = {
 };
 /** A whole WorkflowRun row. */
 const runRow = {
-  id: RUN, projectId: PROJECT, stage: "clip_rendering", status: "running", progress: 40, errorCode: null,
+  id: RUN, projectId: PROJECT, idempotencyKey: "default-renders:1", stage: "clip_rendering", status: "running", progress: 40, errorCode: null,
   createdAt: new Date("2026-12-01T00:01:00.000Z"), updatedAt: new Date("2026-12-01T00:02:00.000Z"),
   selectionSummary: { large: "x".repeat(10_000) }, leaseExpiresAt: null,
 };
@@ -45,11 +45,14 @@ function selected<T extends Record<string, unknown>>(select: Record<string, unkn
 
 const ingestJobRow = { id: "00000000-0000-4000-8000-0000000000a1", jobType: "youtube_import", createdAt: new Date("2026-12-20T10:00:00.000Z") };
 
-function fakeService() {
+function fakeService(live: Array<typeof runRow> = [runRow]) {
   const reads: string[] = [];
   const prisma = {
     project: { findFirst: async (args: { select?: Record<string, unknown> }) => { reads.push("project"); return selected(args.select, projectRow); } },
-    workflowRun: { findFirst: async (args: { select?: Record<string, unknown> }) => { reads.push("workflowRun"); return selected(args.select, runRow); } },
+    workflowRun: {
+      findFirst: async (args: { select?: Record<string, unknown> }) => { reads.push("workflowRun"); return selected(args.select, runRow); },
+      findMany: async (args: { select?: Record<string, unknown> }) => { reads.push("workflowRun"); return live.map((row) => selected(args.select, row)); },
+    },
     ingestJob: { count: async () => 1, findFirst: async (args: { select?: Record<string, unknown> }) => selected(args.select, ingestJobRow) },
     // No render event past the row: the run keeps its own percent.
     workflowEvent: { findFirst: async () => null },
@@ -74,6 +77,14 @@ describe("narrow Project page reads", () => {
     expect(snapshot.project).toEqual({ ...expectedProject, thumbnail: null });
     expect(snapshot.activeRun).toEqual(expectedRun);
     expect(snapshot.progress).toMatchObject({ status: "processing", active: true });
+  });
+
+  test("an export rendering beside the clips never takes over the Project's progress, and shows when nothing else is live", async () => {
+    const exported = { ...runRow, id: "60000000-0000-4000-8000-000000000002", idempotencyKey: "export:70000000-0000-4000-8000-000000000001:0", progress: 5 };
+    const both = await ProjectService.prototype.getProjectSnapshot.call(fakeService([exported, runRow]).service, scope, PROJECT);
+    expect(both.activeRun?.workflowRunId).toBe(RUN);
+    const alone = await ProjectService.prototype.getProjectSnapshot.call(fakeService([exported]).service, scope, PROJECT);
+    expect(alone.activeRun?.workflowRunId).toBe(exported.id);
   });
 
   test("the ingest snapshot reads only selected columns and still serializes every field", async () => {

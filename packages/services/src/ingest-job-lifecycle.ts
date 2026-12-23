@@ -404,8 +404,7 @@ export class IngestJobLifecycle {
       generation: ref.generation, inputHash: outcomeInputHash, dueAt: now, wakeKind });
     const ids = [parent.reference.dispatchId];
     if (wakeKind === "video_ready") {
-      const renders = await tx.workflowRun.findMany({ where: { projectId: current.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } }, take: 2, select: { id: true } });
-      if (renders.length > 1) throw new Error("render_run_active_conflict");
+      const renders = await tx.workflowRun.findMany({ where: { projectId: current.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } }, orderBy: { id: "asc" }, select: { id: true } });
       for (const run of renders) {
         const registered = await this.deps.workflow.dispatchRunWithinTransaction(tx, run.id);
         const videoReady = await appendExecutionDispatch(tx, { deploymentEpoch: registered.reference.deploymentEpoch, kind: "render_run", subject: registered.reference.subject,

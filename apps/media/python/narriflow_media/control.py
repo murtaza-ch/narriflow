@@ -34,7 +34,7 @@ RENEW_INTERVAL_SECONDS = 30
 # at least 5 s after the last send, one at a time, at most 6 per execution.
 PROGRESS_STEP_POINTS = 10
 PROGRESS_INTERVAL_SECONDS = 5
-PROGRESS_MAX_SENDS = 6
+PROGRESS_MAX_SENDS = 10
 PROGRESS_COMMAND_SECONDS = 15
 _PROGRESS_PHASES = {'acquiring', 'downloading', 'uploading', 'preparing', 'encoding', 'delivering'}
 # Replies that let work go on. Any other reply ends the work and always gets

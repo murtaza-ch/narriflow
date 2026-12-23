@@ -336,6 +336,12 @@ const PROGRESS_VARIANT_SELECT = { id: true, workflowRunId: true, clipId: true, r
  * must neither lock nor write. The locked settlement decides the outcome; these
  * counts and this percent only report progress. */
 export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowRunId: string): Promise<RenderCounts & { progress: number }> {
+  const { sum, parts } = await renderRunParts(db, workflowRunId);
+  return { ...sum, progress: renderRunProgress(parts.map(part => part.progress)) };
+}
+
+/** Each group's part of the run, with the export it renders (`null` for a clip's own render). */
+async function renderRunParts(db: Tx | PrismaClient, workflowRunId: string) {
   const groups = await db.renderGroup.findMany({ where: { workflowRunId }, orderBy: { id: "asc" },
     select: { id: true, workflowRunId: true, clipId: true, exportIdentity: true, chargedAttemptCount: true, status: true, attemptToken: true, attemptProgress: true } });
   const members = groups.length ? await db.renderGroupMember.findMany({ where: { groupId: { in: groups.map(group => group.id) } },
@@ -344,15 +350,16 @@ export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowR
   const { snapshots } = classifyMembers(groups, members, variants);
   const settled = await settledThisAttempt(db, groups);
   const now = new Date();
-  const sum = { requested: 0, succeeded: 0, failed: 0, superseded: 0 }, parts: RenderGroupProgress[] = [];
+  const sum: RenderCounts = { requested: 0, succeeded: 0, failed: 0, superseded: 0 }, parts: { exportId: string | null; progress: RenderGroupProgress }[] = [];
   for (const group of groups) {
     const groupMembers = snapshots.get(group.id) ?? [];
     if (!groupMembers.length) continue;
     const counts = deriveRenderGroupSettlement({ members: groupMembers, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
     sum.requested += counts.requested; sum.succeeded += counts.succeeded; sum.failed += counts.failed; sum.superseded += counts.superseded;
-    parts.push(renderGroupProgress(group, groupMembers, settled(group.attemptToken)));
+    parts.push({ exportId: renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity).exportId,
+      progress: renderGroupProgress(group, groupMembers, settled(group.attemptToken)) });
   }
-  return { ...sum, progress: renderRunProgress(parts) };
+  return { sum, parts };
 }
 
 /** Caller holds the parent lock. Reconcile queued/terminal groups too, so
@@ -887,23 +894,33 @@ export class RenderGroupLifecycle {
    * share above the group's stored one writes, and then only that column of
    * the group row this attempt already holds. The run's percent is decided on
    * the Project row that orders events, so sibling reports serialize: one that
-   * would not raise the run's latest render percent appends nothing. Children
-   * never write the run row; the snapshot reads the percent from the events. */
+   * raises neither the run's latest render percent nor its export's appends
+   * nothing. An export's own percent is stored on its row and named in the event,
+   * so its page and the Exports list read it again. Children never write the run
+   * row; the snapshot reads the percent from the events. */
   async progressExecution(tx: Tx, ref: RenderGroupExecutionReference, context: ExecutorMutationContext, progress: ExecutorProgressInput): Promise<ExecutorMutationResult> {
     const attempt = this.executionAttempt(ref, context);
     const { parent, group } = await this.owned(tx, attempt);
     const share = Math.min(1, Math.max(0, progress.progress / 100));
     if (!Number.isFinite(share) || share <= (group.attemptProgress ?? 0)) return undefined;
+    const { exportId } = renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity);
+    // The export before the Project, as every child outcome takes them.
+    if (exportId) await tx.$queryRaw`SELECT "id" FROM "ClipExport" WHERE "id" = ${exportId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${parent.projectId}::uuid FOR UPDATE`;
     // That lock can wait behind siblings. The group row stays ours, but its lease may have run out meanwhile.
     if (!group.leaseExpiresAt || group.leaseExpiresAt <= await databaseNow(tx)) throw new RenderGroupAttemptLost(attempt);
     await tx.renderGroup.updateMany({ where: { id: group.id, status: "running", attemptToken: attempt.token }, data: { attemptProgress: share } });
-    const next = (await renderGroupParentProgress(tx, parent.id)).progress;
+    const { parts } = await renderRunParts(tx, parent.id);
+    const next = renderRunProgress(parts.map(part => part.progress));
+    const exportPercent = exportId ? renderRunProgress(parts.filter(part => part.exportId === exportId).map(part => part.progress)) : 0;
+    const exportMoved = exportId !== null && (await tx.clipExport.updateMany({ where: { id: exportId, status: "rendering", progress: { lt: exportPercent } },
+      data: { progress: exportPercent } })).count > 0;
     const latest = await tx.workflowEvent.findFirst({ where: { projectId: parent.projectId, workflowRunId: parent.id, stage: "clip_rendering" },
       orderBy: { seq: "desc" }, select: { progress: true } });
-    if (next <= Math.max(parent.progress, latest?.progress ?? 0)) return undefined;
+    if (!exportMoved && next <= Math.max(parent.progress, latest?.progress ?? 0)) return undefined;
     await appendWorkflowEvent(tx, { projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token, stage: "clip_rendering",
-      status: parent.status as "queued" | "running" | "waiting", progress: next, errorCode: null, transition: `child_progress:${next}` });
+      status: parent.status as "queued" | "running" | "waiting", progress: next, errorCode: null, transition: exportMoved ? `child_progress:${next}:${exportId}:${exportPercent}` : `child_progress:${next}`,
+      ...(exportMoved ? { changes: [{ kind: "export", id: exportId, clipId: group.clipId, status: "rendering" }] } : {}) });
     return undefined;
   }
 

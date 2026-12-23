@@ -410,6 +410,25 @@ describe("render progress through executor control", () => {
     expect([store.all("executionInboxReceipt").length, store.all("workflowEvent").length, shares(store)[0]]).toEqual([0, 0, null]);
   }));
 
+  test("an export's report moves its own percent, beside a clip the run also renders", bindServiceTestEnvironment(async () => {
+    const { store, fences } = world([{ members: ["rendering"] }, { members: ["rendering"] }]);
+    const exportId = uuid(0x900), group = ordered(store.all("renderGroup"), { id: "asc" })[0]!, clipId = group.clipId as string;
+    store.insert("clipExport", { id: exportId, status: "rendering", progress: 5 });
+    store.insert("renderGroup", { ...group, exportIdentity: renderGroupExportIdentity({ clipId, exportId, editorRevision: 3, resolution: "1080p", watermark: false }) });
+    store.insert("clipRender", { ...store.all("clipRender").find(row => row.clipId === clipId)!, exportVariantId: uuid(0x901), exportVariant: { exportId, watermark: false } });
+    await report(store, fences[0], 60);
+    expect(store.all("clipExport")[0]!.progress).toBe(54);
+    const [event] = store.all("workflowEvent");
+    expect(event!.payload).toMatchObject({ progress: 27, changes: [{ kind: "export", id: exportId, clipId, status: "rendering" }] });
+    // The export's row before the Project's, as every render outcome takes them.
+    const locks = store.sql.filter(sql => sql.startsWith(`SELECT "id" FROM "ClipExport"`) || sql.startsWith(`SELECT "id" FROM "Project"`));
+    expect(locks[0]).toContain('"ClipExport"');
+    // The clip's own render names no export.
+    await report(store, fences[1], 60);
+    expect(store.all("clipExport")[0]!.progress).toBe(54);
+    expect((ordered(store.all("workflowEvent"), { seq: "asc" }).at(-1)!.payload as { changes?: unknown }).changes).toBeUndefined();
+  }));
+
   test("a sibling that settles after the other group's last report keeps that group's share in the parent wake", bindServiceTestEnvironment(async () => {
     const { store, fences } = world([{ members: ["rendering"] }, { members: ["rendering"] }]);
     await report(store, fences[1], 50);

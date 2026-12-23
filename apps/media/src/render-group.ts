@@ -129,13 +129,14 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
 
 /** The encode percent a person watches, best-effort: a send never cancels the
  * render, never holds it up, and its failure is dropped. Only a rise of 10
- * points at least 5 s after the last send goes out, one at a time, at most
- * three for the clip attempt. The server writes only a percent that moves the run. */
+ * points goes out, one at a time, 5 s or more after the last send and 15 s or
+ * more after the third: a short render sends about three, a long one keeps
+ * moving. The server writes only a percent that moves the run or its export. */
 export function renderProgressReporter(send: (progress: number) => Promise<unknown>, now: () => number = Date.now) {
   let sent = 0, last = 0, lastAt = now(), inFlight = false;
   return async (progress: number): Promise<void> => {
     const value = Math.floor(Math.min(100, Math.max(0, progress)));
-    if (!Number.isFinite(value) || inFlight || sent >= 3 || value < last + 10 || now() - lastAt < 5_000) return;
+    if (!Number.isFinite(value) || inFlight || value < last + 10 || now() - lastAt < (sent < 3 ? 5_000 : 15_000)) return;
     inFlight = true; sent++; last = value; lastAt = now();
     void send(value).catch(() => undefined).finally(() => { inFlight = false; });
   };

@@ -220,6 +220,20 @@ export async function withRenderEventProgress<Run extends Pick<PrismaWorkflowRun
 	return event && event.progress > run.progress ? { ...run, progress: event.progress } : run;
 }
 
+/** The key prefixes of a render run one export was admitted with (`handoffClipExportWithinTransaction`, `retryFailedClipExportWithinTransaction`). */
+const EXPORT_RUN_KEYS = ["export:", "export-retry:"] as const;
+
+/** The live run a Project's progress follows. An export renders beside the clips' own run, so it
+ * is followed only when nothing else is live. */
+async function liveProjectRun(prisma: Pick<PrismaClient, "workflowRun">, projectId: string) {
+	const live = await prisma.workflowRun.findMany({
+		where: { projectId, status: { in: ["queued", "running", "waiting"] } },
+		orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+		select: { ...workflowRunSnapshotSelect, idempotencyKey: true },
+	});
+	return live.find((run) => !EXPORT_RUN_KEYS.some((prefix) => run.idempotencyKey.startsWith(prefix))) ?? live[0] ?? null;
+}
+
 /**
  * The runs a Project's progress is derived from: the relevant run, and when
  * that is a finished dub or export bundle, the newest clip-pipeline run too,
@@ -612,14 +626,7 @@ export class ProjectService {
 			latestIngestJob,
 			hasRenderedVideo,
 		] = await Promise.all([
-				prisma.workflowRun.findFirst({
-					where: {
-						projectId,
-						status: { in: ["queued", "running", "waiting"] },
-					},
-					orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-					select: workflowRunSnapshotSelect,
-				}),
+				liveProjectRun(prisma, projectId),
 				prisma.workflowRun.findFirst({
 					where: { projectId },
 					orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
@@ -660,6 +667,7 @@ export class ProjectService {
 	/**
 	 * Whether a render run of this Project ever settled (completed, partial or
 	 * failed): a render after that is a re-render, never the first generation.
+	 * An export's own run says nothing: it can settle while the first batch renders.
 	 * A stored fact, unlike the bounded event history. Scoped by Workspace, so
 	 * it answers for this Workspace's Projects only; the caller's snapshot read
 	 * decides access.
@@ -671,6 +679,7 @@ export class ProjectService {
 				project: { workspaceId: scope.workspaceId },
 				stage: "clip_rendering",
 				status: { in: ["completed", "partial", "failed"] },
+				NOT: EXPORT_RUN_KEYS.map((prefix) => ({ idempotencyKey: { startsWith: prefix } })),
 			},
 			select: { id: true },
 		});
@@ -714,11 +723,7 @@ export class ProjectService {
 				},
 				select: projectSnapshotSelect,
 			}),
-			prisma.workflowRun.findFirst({
-				where: { projectId, status: { in: ["queued", "running", "waiting"] } },
-				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-				select: workflowRunSnapshotSelect,
-			}),
+			liveProjectRun(prisma, projectId),
 			prisma.workflowRun.findFirst({
 				where: { projectId },
 				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],

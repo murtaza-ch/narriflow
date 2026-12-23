@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
+import { syncClipExportAggregate } from "./clip-export-aggregates";
 import { clipExportService } from "./clip-export.service";
 import { withExecutionDispatches } from "./execution-dispatch-runtime";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
@@ -100,9 +101,10 @@ const liveRun = { id: RUN, projectId: PROJECT, stage: "clip_rendering", attemptI
 describe("cancelling an export", () => {
   const cancel = () => clipExportService.cancelQueuedOperation(SCOPE, EXPORT);
   const database = (pending: number) => fakeDatabase({
-    clipExport: { findFirst: () => ({ projectId: PROJECT, clipId: CLIP }) },
+    clipExport: { findFirst: () => ({ projectId: PROJECT, clipId: CLIP, workflowRunId: RUN }) },
     clipExportVariant: { updateMany: () => ({ count: pending }), findMany: () => [{ id: "variant-0", status: "failed", errorCode: "MCP_CANCELLED" }] },
-    workflowRun: { findFirst: () => liveRun },
+    // Another render run of the Project is live beside the export's own.
+    workflowRun: { findMany: () => [{ ...liveRun, id: "00000000-0000-4000-8000-0000000000f2", progress: 70 }, liveRun] },
   });
   const authorize = () => restores.push(spyOn(workspaceService, "requireActor").mockImplementation((async () => ({ ...SCOPE })) as never));
 
@@ -180,8 +182,46 @@ describe("creating an export", () => {
     expect(await create(liveRun)).toEqual([[{ kind: "export", id: EXPORT, clipId: CLIP, status: "pending" }]]);
   });
 
+  test("joins only a run that has not frozen its renders, so it never waits behind one that has", async () => {
+    const asked: unknown[] = [];
+    const db = fakeDatabase({
+      clipExport: { findFirst: () => ({ id: EXPORT, projectId: PROJECT, clipId: CLIP, retryCount: 0, createdAt: NOW, variants: [{ render: { id: "render-0", status: "pending", workflowRunId: null } }] }) },
+      executionEpoch: { findUniqueOrThrow: () => ({ epoch: 1, changedAt: new Date(0) }) },
+      workflowRun: { findFirst: ({ where }: { where: { OR?: unknown } }) => { asked.push(where.OR); return null; }, findUniqueOrThrow: () => liveRun, update: () => liveRun },
+    });
+    await db.request(() => (db.client as { $transaction(work: (tx: never) => Promise<void>): Promise<void> }).$transaction((tx) =>
+      new WorkflowRunLifecycle({ prisma: db.client as never }).handoffClipExportWithinTransaction(tx, EXPORT, SCOPE.workspaceId)));
+    expect(asked).toEqual([[{ status: { in: ["queued", "running"] } }, { status: "waiting", renderWorkSetFrozenAt: null }]]);
+    expect(db.statements.filter((sql) => sql.startsWith('INSERT INTO "WorkflowRun"'))).toHaveLength(1);
+  });
+
   test("on a new run, or when its work already has a run, adds nothing", async () => {
     expect(await create(null)).toEqual([[{ kind: "project" }]]);
     expect(await create(liveRun, RUN)).toEqual([]);
   });
+});
+
+test("late renders join the run an export already queued, since a second queued run would break the live index", async () => {
+  const db = fakeDatabase({
+    clipRender: { findFirst: () => ({ id: "render-0" }) },
+    workflowRun: { findFirst: () => ({ ...liveRun, status: "queued" }), findUniqueOrThrow: () => ({ ...liveRun, status: "queued" }) },
+  });
+  const settle = new WorkflowRunLifecycle({ prisma: db.client as never }) as unknown as { admitLateRenderFollowUp(tx: unknown, attempt: { workflowRunId: string; projectId: string }): Promise<string | null> };
+  const { value } = await db.request(() => settle.admitLateRenderFollowUp(db.client, { workflowRunId: "00000000-0000-4000-8000-0000000000f2", projectId: PROJECT }));
+  expect(value).toBe(RUN);
+  expect(db.statements.filter((sql) => sql.startsWith('INSERT INTO "WorkflowRun"'))).toEqual([]);
+});
+
+test("a format that settles never lowers the percent the renderer reported, and an export asked for again starts over", async () => {
+  const progressAfter = async (status: string, progress: number) => {
+    let written: number | undefined;
+    await syncClipExportAggregate({
+      $queryRaw: async () => [{ status, progress }],
+      clipExportVariant: { findMany: async () => [{ id: "variant-0", status: "rendering", errorCode: null }], findUnique: async () => null },
+      clipExport: { update: async ({ data }: { data: { progress: number } }) => { written = data.progress; } },
+    } as never, EXPORT);
+    return written;
+  };
+  expect(await progressAfter("rendering", 54)).toBe(54);
+  expect(await progressAfter("failed", 100)).toBe(5);
 });

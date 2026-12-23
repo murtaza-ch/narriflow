@@ -20,7 +20,7 @@ function database(options: { run?: Record<string, unknown>; events?: Event[] } =
   const project = { id: PROJECT, workspaceId: scope.workspaceId, ingestStatus: "ready", sourceType: "upload", createdAt: NOW, updatedAt: NOW };
   return {
     project: { findFirst: async () => project },
-    workflowRun: { findFirst: async () => run },
+    workflowRun: { findFirst: async () => run, findMany: async () => [{ ...run, idempotencyKey: "default-renders:1" }] },
     ingestJob: { count: async () => 1, findFirst: async () => null },
     workflowEvent: {
       findFirst: async ({ where }: { where: { workflowRunId: string; stage: string; seq: { lte: number } } }) =>
@@ -94,7 +94,7 @@ describe("the snapshot cursor is a lower bound of the facts it covers", () => {
     const prisma = {
       ...base,
       project: { findFirst: async () => read(project) },
-      workflowRun: { findFirst: async () => read(() => null) },
+      workflowRun: { findFirst: async () => read(() => null), findMany: async () => read(() => []) },
     };
     spies.push(spyOn(workflowService, "getLastWorkflowSeq").mockImplementation((async () => read(() => (committed ? 12 : 11))) as never));
     spies.push(spyOn(projectThumbnails, "readProjectThumbnails").mockImplementation((async () => new Map()) as never));

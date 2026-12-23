@@ -705,6 +705,16 @@ export class WorkflowRunLifecycle {
       idempotencyKey: `drain-${parent.id}`, status: { in: ["queued", "running", "waiting"] } } });
   }
 
+  /** The live render run that new export work joins: one that has not frozen its
+   * work set yet, and so still adopts it. A frozen run waits only for the renders
+   * it already has, so an export beside it gets a run of its own and starts now.
+   * The live index allows one queued or running render run per Project, and any
+   * number of frozen (`waiting`) ones. Caller holds Project admission serialization. */
+  private joinableRenderRun(tx: TransactionClient, projectId: string): Promise<WorkflowRun | null> {
+    return tx.workflowRun.findFirst({ where: { projectId, stage: "clip_rendering",
+      OR: [{ status: { in: ["queued", "running"] } }, { status: "waiting", renderWorkSetFrozenAt: null }] } });
+  }
+
   async handoffClipExportWithinTransaction(tx: TransactionClient, exportId: string, workspaceId: string,
     acceptedReceipt?: { id: string; actorUserId: string }) {
     // Recovery authority is the committed, authenticated receipt's exact tuple,
@@ -744,7 +754,7 @@ export class WorkflowRunLifecycle {
     if (exported.retryCount !== 0) {
       run = await this.liveRenderParentOrDrain(tx, exported.projectId, exported.workflowRunId, admission.epoch);
       if (!run) throw new Error("render_retry_handoff_missing");
-    } else run = await tx.workflowRun.findFirst({ where: { projectId: exported.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } } });
+    } else run = await this.joinableRenderRun(tx, exported.projectId);
     if (run && run.deploymentEpoch !== admission.epoch) throw new Error("render_admission_epoch_superseded");
     const joined = run;
     if (!run) {
@@ -759,7 +769,7 @@ export class WorkflowRunLifecycle {
     if (!run.renderWorkSetFrozenAt) {
       await tx.clipRender.updateMany({ where: { id: { in: pending.map(render => render.id) }, workflowRunId: null, status: "pending" }, data: { workflowRunId: run.id } });
     }
-    // Frozen work sets are immutable. Their existing settlement admits the late-work drain.
+    // Only a retry whose recorded parent froze still waits for that run: its settlement admits the late-work drain.
     await tx.clipExport.update({ where: { id: exportId }, data: { workflowRunId: run.id } });
     await this.dispatchRunWithinTransaction(tx, run.id);
     // A new run's admission event already re-reads the Project and its exports. A run that was already live says
@@ -918,6 +928,8 @@ export class WorkflowRunLifecycle {
             stage: input.stage,
             status: { in: ["queued", "running", "waiting"] },
           },
+          // `queued` sorts first: the run that has not frozen is the one that adopts new renders.
+          orderBy: { status: "asc" },
           select: { id: true },
         });
         if (active) { if (variants) await this.dispatchRunWithinTransaction(tx, active.id); return { id: active.id, created: false }; }
@@ -1018,10 +1030,7 @@ export class WorkflowRunLifecycle {
       data: { retryCount: { increment: 1 } },
       select: { retryCount: true, clipId: true },
     });
-    const active = await tx.workflowRun.findFirst({
-      where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
-      select: { id: true, attemptId: true, status: true, progress: true },
-    });
+    const active = await this.joinableRenderRun(tx, input.projectId);
     const admitted = active ?? await this.admitWithinTransaction(tx, {
       projectId: input.projectId, stage: "clip_rendering",
       idempotencyKey: `export-retry:${input.exportId}:${exported.retryCount}`,
@@ -1048,9 +1057,10 @@ export class WorkflowRunLifecycle {
       if (cleared.kind !== "cleared" || !cleared.renderIds.length) return cleared;
       const active = await tx.workflowRun.findFirst({
         where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
+        orderBy: { status: "asc" },
         select: { id: true },
       });
-      // An unfrozen run adopts the pending rows; a frozen one's settlement drains them.
+      // `queued` sorts first: an unfrozen run adopts the pending rows; a frozen one's settlement drains them.
       const run = active ?? await this.admitWithinTransaction(tx, {
         projectId: input.projectId, stage: "clip_rendering", idempotencyKey: `watermark-clearance:${randomUUID()}`,
       });
@@ -1724,6 +1734,8 @@ export class WorkflowRunLifecycle {
           stage: "clip_rendering",
           status: { in: ["queued", "running", "waiting"] },
         },
+        // `queued` sorts first: the run that has not frozen is the one that adopts these renders.
+        orderBy: { status: "asc" },
         select: { id: true },
       });
       const admitted = existing ? { id: existing.id, created: false } : active ? { id: active.id, created: false } : await this.admitWithinTransaction(tx, {
@@ -3226,6 +3238,12 @@ export class WorkflowRunLifecycle {
       select: { id: true },
     });
     if (!lateVariant) return null;
+    // An export's own run may be queued beside this one. It adopts every unassigned render when it freezes.
+    const joinable = await this.joinableRenderRun(tx, attempt.projectId);
+    if (joinable) {
+      await this.dispatchRunWithinTransaction(tx, joinable.id);
+      return joinable.id;
+    }
     const followUp = await this.admitWithinTransaction(tx, {
       projectId: attempt.projectId,
       idempotencyKey: `drain-${attempt.workflowRunId}`,

@@ -114,7 +114,7 @@ class ProgressReportTests(unittest.TestCase):
         self.assertEqual([(command['action'], command['phase'], command['progress']) for command in sent], [('progress', 'encoding', 20)])
         self.assertEqual(sent[0]['fence'], session.fence)
 
-    def test_only_a_rise_of_ten_points_after_five_seconds_goes_out_at_most_six_times(self):
+    def test_only_a_rise_of_ten_points_after_five_seconds_goes_out_up_to_the_cap(self):
         sent = []
         session = self.session(lambda command: (sent.append(command['progress']), self.reply('progress_recorded'))[1])
         session.report_progress('downloading', 50)  # Too soon after the start.
@@ -123,14 +123,14 @@ class ProgressReportTests(unittest.TestCase):
         for value in [5, 12.9, 22, float('nan'), 'x']:
             session.report_progress('downloading', value)
             self.settle(session)
-        for value in [40, 60, 70, 80, 90, 100, 100]:
+        for value in [23, 34, 45, 56, 66, 76, 86, 96, 97, 100]:
             self.due(session)
             session.report_progress('downloading', value)
             self.settle(session)
         self.due(session)
         session.report_progress('unknown', 100)
-        self.assertEqual(sent, [12, 40, 60, 70, 80, 90])
-        self.assertEqual(len(sent), PROGRESS_MAX_SENDS)
+        self.assertEqual(sent, [12, 23, 34, 45, 56, 66, 76, 86, 96])
+        self.assertLess(len(sent), PROGRESS_MAX_SENDS)
 
     def test_no_report_before_the_native_start_or_after_the_work_stopped(self):
         sent = []

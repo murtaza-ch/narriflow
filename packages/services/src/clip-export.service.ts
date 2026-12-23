@@ -1332,7 +1332,7 @@ export class ClipExportService {
           workspaceId: scope.workspaceId,
           project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
         },
-        select: { projectId: true, clipId: true },
+        select: { projectId: true, clipId: true, workflowRunId: true },
       });
       if (!owned) throw new ClipExportError("export_not_found", "Export not found");
       // The event below takes the Project row after the export's rows; admission takes them the
@@ -1365,11 +1365,12 @@ export class ClipExportService {
 
       await syncClipExportAggregate(tx, exportId);
       // Open pages follow exports on the Project's live channel. Pending variants always wait on a
-      // live run (`handoffClipExportWithinTransaction`), which is the run this change belongs to.
-      const run = await tx.workflowRun.findFirst({
+      // live run (`handoffClipExportWithinTransaction`): the export's own, or the drain that follows it.
+      const live = await tx.workflowRun.findMany({
         where: { projectId: owned.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
         select: { id: true, attemptId: true, status: true, progress: true },
       });
+      const run = live.find((row) => row.id === owned.workflowRunId) ?? live[0];
       if (run) await appendWorkflowEvent(tx, {
         projectId: owned.projectId, workflowRunId: run.id, attemptId: run.attemptId ?? run.id,
         stage: "clip_rendering", status: run.status as "queued" | "running" | "waiting", progress: run.progress, errorCode: null,

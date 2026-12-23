@@ -60,7 +60,11 @@ type TimelineTarget = (typeof TIMELINE_DOWNLOADS)[number]["format"] | "source";
 
 /** Older than this, a snapshot read on return to the tab is refreshed. Its file URLs are signed for an hour, or less near retention. */
 const SNAPSHOT_RESUME_AGE_MS = 10 * 60_000;
-export function exportStatusCopy({ status, variants }: Pick<ClipExportSnapshot, "status" | "variants">) {
+
+/** The renderer's percent reaches this when every frame is encoded; checking and saving the file follow. */
+const ENCODED_PERCENT = 90;
+
+export function exportStatusCopy({ status, variants, progress }: Pick<ClipExportSnapshot, "status" | "variants" | "progress">) {
 	switch (status) {
 		case "ready":
 			return {
@@ -80,12 +84,12 @@ export function exportStatusCopy({ status, variants }: Pick<ClipExportSnapshot, 
 		case "rendering":
 			return {
 				label: "Rendering",
-				detail: "Rendering your saved version.",
+				detail: progress >= ENCODED_PERCENT ? "Almost done. Saving the file." : "Rendering your saved version.",
 			};
 		default:
 			return {
-				label: "Queued",
-				detail: "Waiting for a render slot.",
+				label: "Starting",
+				detail: "Getting your clip ready to render.",
 			};
 	}
 }
@@ -499,7 +503,7 @@ export function ExportDeliveryClient({
 								<Text fontSize="13px">
 									{data.status === "failed"
 										? "Render failed"
-										: `Rendering · ${data.progress}%`}
+										: `${copy.label} · ${data.progress}%`}
 								</Text>
 							</Flex>
 						)}
