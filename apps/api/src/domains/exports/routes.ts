@@ -368,10 +368,10 @@ export function createExportsRoutes(deps: ExportsRouteDeps) {
       uuidParams("id", "clipId", "exportId"),
       validate("json", createEditorPackageRequestSchema),
       async (c) => {
+        const { id: projectId, clipId, exportId } = c.req.valid("param");
         const grant = await clipExportService.issueEditorPackageGrant(
           getActor(c),
-          c.req.valid("param").exportId,
-          c.req.valid("json").variantId,
+          { projectId, clipId, exportId, variantId: c.req.valid("json").variantId },
           { credentialKind: "session" },
         );
         return c.json(grant, 200, NO_STORE);

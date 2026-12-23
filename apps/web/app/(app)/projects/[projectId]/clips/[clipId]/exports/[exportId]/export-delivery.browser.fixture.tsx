@@ -25,8 +25,15 @@ let stream: UseProgressStreamOptions;
 const downloads: [string, string][] = [];
 const prompts: { tier: string | null }[] = [];
 
-mock.module("next/navigation", () => ({ useRouter: () => ({ push() {} }) }));
+mock.module("next/navigation", () => ({
+	useRouter: () => ({ push() {} }),
+	useParams: () => ({ projectId: PROJECT, clipId: CLIP, exportId: EXPORT }),
+	notFound: () => { throw new Error("not found"); },
+}));
 mock.module("@/app/_components/api-provider", () => ({ useApiRuntime: () => runtime, useWorkspaceScope: () => scope }));
+mock.module("../../../../../../_components/usage", () => ({
+	useWorkspaceBootstrap: () => ({ data: { usage: { tier: "pro" }, capabilities: { "content.edit": true, "processing.consume": true, "review.manage": true } }, isError: false, error: null, refetch() {} }),
+}));
 mock.module("@/lib/download", () => ({ downloadUrl: (url: string, name: string) => downloads.push([url, name]), saveBlob: () => {} }));
 const realUpgrade = { ...(await import("../../../../../../_components/upgrade")) };
 mock.module("../../../../../../_components/upgrade", () => ({
@@ -47,6 +54,8 @@ let server: ClipExportDetail;
 let reads = 0;
 let posts: { path: string; body: unknown }[] = [];
 let answer: (path: string) => Response | Promise<Response>;
+/** What a read answers instead of the export, while it is set. */
+let failRead: (() => Response) | null = null;
 const refusal = (status: number, code: string, message: string, details?: object) => Response.json({ error: code, message, details }, { status });
 
 beforeAll(async () => {
@@ -66,6 +75,7 @@ beforeAll(async () => {
 			const path = new URL(request.url).pathname;
 			if (request.method === "GET") {
 				reads += 1;
+				if (failRead) return failRead();
 				return Response.json(structuredClone(server));
 			}
 			posts.push({ path, body: await request.json() });
@@ -83,6 +93,7 @@ afterEach(async () => {
 	browser.document.body.replaceChildren();
 	runtime.queryClient.clear();
 	reads = 0;
+	failRead = null;
 	posts = [];
 	downloads.length = 0;
 	prompts.length = 0;
@@ -215,6 +226,46 @@ test("preparing, following and finishing a package, without losing focus, the pe
 	expect(status()).toBe("Your ZIP is ready to download.");
 	expect(bars()).toHaveLength(0);
 	expect(stream.enabled).toBe(false);
+}, 30_000);
+
+test("a failed background read keeps the page and its row; losing access replaces it", async () => {
+	const { createRoot } = await import("react-dom/client");
+	const { ChakraProvider } = await import("@chakra-ui/react");
+	const { system } = await import("@narriflow/ui/theme");
+	const { ExportDeliveryScreen } = await import("./export-delivery-screen");
+	server = page([item({ progress: 40 })]);
+	const host = browser.document.createElement("div");
+	browser.document.body.append(host);
+	root = createRoot(host as unknown as HTMLElement);
+	await act(async () =>
+		root!.render(
+			<QueryClientProvider client={runtime.queryClient}>
+				<ChakraProvider value={system}>
+					<ExportDeliveryScreen />
+				</ChakraProvider>
+			</QueryClientProvider>,
+		),
+	);
+	await until(() => row("Preparing your ZIP") !== undefined);
+	const button = row("Preparing your ZIP")!;
+	button.focus();
+	const failed = async (seq: number, response: () => Response) => {
+		failRead = response;
+		reads = 0;
+		await act(async () => { stream.onEvent!(packageEvent(seq, "rendering")); });
+		await until(() => runtime.queryClient.getQueryCache().getAll().some((query) => query.state.status === "error"));
+		await settle();
+		expect(reads).toBeGreaterThan(0);
+	};
+	await failed(8, () => refusal(400, "validation_failed", "Bad request"));
+	expect(row("Preparing your ZIP") === button).toBe(true);
+	expect(browser.document.activeElement === button).toBe(true);
+	failRead = null;
+	await act(async () => { stream.onEvent!(packageEvent(9, "rendering")); });
+	await until(() => runtime.queryClient.getQueryCache().getAll().every((query) => query.state.status === "success"));
+	await failed(10, () => refusal(403, "capability_denied", "Not allowed"));
+	expect(row("Preparing your ZIP")).toBeUndefined();
+	expect(alerts().join()).toContain("You don't have access to download this export.");
 }, 30_000);
 
 test("a download uses its link at once", async () => {

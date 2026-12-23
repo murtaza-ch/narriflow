@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import { useWorkspaceBootstrap } from "../../../../../../_components/usage";
+import { projectAccessLost } from "../../../../project-load-error";
 import { ExportDeliveryClient } from "./export-delivery-client";
 import ExportDeliveryLoading from "./loading";
 
@@ -43,8 +44,10 @@ function ExportDeliveryContent({ scope, projectId, clipId, exportId }: ExportRou
   });
   const bootstrap = useWorkspaceBootstrap(scope);
 
-  if (detail.isError || bootstrap.isError) {
-    const failure = describeApiFailure(detail.error ?? bootstrap.error);
+  // A failed re-read keeps the page, with its open editor package and menus; losing access replaces it.
+  const failed = [detail, bootstrap].find((query) => query.isError && (!query.data || projectAccessLost(query.error)));
+  if (failed) {
+    const failure = describeApiFailure(failed.error);
     if (failure.kind === "missing") notFound();
     return (
       <Flex minH="100dvh" align="center" justify="center" bg="bg.sidebar" p="6">

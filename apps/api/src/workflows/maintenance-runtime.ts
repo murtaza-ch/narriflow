@@ -14,10 +14,8 @@ import { planFinishingRecoveryPage, planFinishingRestorePage } from "@narriflow/
 import { planProjectNotificationRecoveryPage, planProjectNotificationRestorePage,planGrantNotificationRecoveryPage,planGrantNotificationRestorePage,planWebhookNotificationRecoveryPage,planWebhookNotificationRestorePage,planRetentionNoticeRecoveryPage,planRetentionNoticeRestorePage, planReviewNotificationRecoveryPage, planReviewNotificationRestorePage } from "@narriflow/services/notification-maintenance";
 import { planPublicationRecoveryPage, planPublicationRestorePage, planPublicationReceiptRecoveryPage, planPublicationReceiptRedispatchPage, planPerformanceCaptureRecoveryPage, planPerformanceCaptureRedispatchPage, planStandingGrantExpiryPage,planStandingGrantAuthorityPage, planStandingGrantRedispatchPage, planPublicationGuidanceRedispatchPage, planPerformanceGuidancePage } from "@narriflow/services/publication-maintenance";
 import { recoverExportBundleWakesPage, expireExportBundlesPage, restoreExportBundlesPage } from "@narriflow/services/export-bundle-recovery";
-import { expireEditorPackagesPage } from "@narriflow/services/editor-package-expiry";
 import { recoverDubbingWakesPage, restoreDubbingPage } from "@narriflow/services/dubbing-recovery";
 import { planAutopilotRecoveryPage, planAutopilotRestorePage, planZoomNotificationRecoveryPage, planZoomNotificationRestorePage } from "@narriflow/services/autopilot-maintenance";
-import { maintainBothLists } from "./maintenance-lists";
 
 const ports = {
   maintenance: {
@@ -30,7 +28,7 @@ const ports = {
     grants: planStandingGrantExpiryPage,
     grant_authority:planStandingGrantAuthorityPage,
     performance_guidance: planPerformanceGuidancePage,
-    bundle_expiry: maintainBothLists(expireExportBundlesPage, expireEditorPackagesPage),
+    bundle_expiry: expireExportBundlesPage,
     autopilot_wakes: planAutopilotRecoveryPage,
     zoom_notification_wakes: planZoomNotificationRecoveryPage,
     notification_wakes: planProjectNotificationRecoveryPage,

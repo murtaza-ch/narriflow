@@ -194,7 +194,7 @@ describe("editor packages", () => {
     expect(issue).not.toHaveBeenCalled();
     packages.mockResolvedValue([ready]);
     expect(data(await read(client))).toEqual({ exportId: EXPORT, packages: [{ ...ready, download }] });
-    expect(issue).toHaveBeenCalledWith(actor, EXPORT, VARIANT, { credentialKind: "oauth" });
+    expect(issue).toHaveBeenCalledWith(actor, { exportId: EXPORT, variantId: VARIANT }, { credentialKind: "oauth" });
     packages.mockResolvedValue([]);
     expect(data(await read(client))).toMatchObject({ error: "editor_package_expired", kind: "missing" });
   }));

@@ -5,6 +5,7 @@ import { captionPresetSchema, editorDocumentSchema, EDITOR_PACKAGE_GLOBAL_IN_FLI
 import { clipExportService } from "./clip-export.service";
 import { encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
 import { withExecutionDispatches } from "./execution-dispatch-runtime";
+import { readEditorPackages } from "./integration-editor-package";
 import * as libraryWriters from "./library-document-writers";
 import * as libraryGuard from "./library-reference-guard";
 import { withServiceEnvironment } from "./runtime-environment";
@@ -56,12 +57,12 @@ type PackageRow = { id: string; status: string; progress: number; errorCode: str
 const packageRow = (over: Partial<PackageRow> = {}): PackageRow => ({ id: OLD_PACKAGE, status: "queued", progress: 0, errorCode: null, packageExpiresAt: null, variants: [{ storageKey: null, sizeBytes: null }], ...over });
 const ready = (packageExpiresAt: Date) => packageRow({ status: "ready", progress: 100, packageExpiresAt, variants: [{ storageKey: "execution/1/package.zip", sizeBytes: 5000n }] });
 
-function world(options: { tier?: string; variant?: object; editorPackage?: PackageRow; video?: object | null; secondFormat?: boolean; inFlight?: { workspace?: number; global?: number };
+function world(options: { tier?: string; variant?: object; editorPackage?: PackageRow; video?: object | null; secondFormat?: boolean; secondPackage?: PackageRow; inFlight?: { workspace?: number; global?: number };
   sourceGone?: boolean; missing?: boolean; now?: Date; projectExpiresAt?: Date } = {}) {
   const now = options.now ?? new Date();
   const variant = { id: VARIANT, exportId: EXPORT, aspectRatio: "ratio_9_16", resolution: "4k", watermark: true, status: "completed", storageKey: "video.mp4", durationSec: 12, sizeBytes: 9n, errorCode: null, completedAt: now,
     render: { editorRevision: 3, clipSnapshot: snapshot }, editorPackage: options.editorPackage ?? null as PackageRow | null, ...options.variant };
-  const variants = [variant, ...(options.secondFormat ? [{ ...variant, id: OTHER_VARIANT, aspectRatio: "ratio_1_1", editorPackage: null }] : [])];
+  const variants = [variant, ...(options.secondFormat ? [{ ...variant, id: OTHER_VARIANT, aspectRatio: "ratio_1_1", editorPackage: options.secondPackage ?? null }] : [])];
   const row = { id: EXPORT, projectId: PROJECT, clipId: CLIP, editorRevision: 3, resolution: "4k", watermark: true, status: "ready", progress: 100, errorCode: null, createdAt: now, completedAt: now, clip: { title: "Big Idea!", hookText: "Hook", editorRevision: 9 },
     project: { title: "Episode", sourceProbe: { ...probe, ...(options.video === undefined ? {} : { video: options.video }) }, workspace: { pricingTier: options.tier ?? "pro" } }, variants };
   const inserted: Array<Record<string, unknown>> = [];
@@ -79,7 +80,8 @@ function world(options: { tier?: string; variant?: object; editorPackage?: Packa
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         // An Editor Package or a dub can never be the export a package is made from.
         expect(where).toMatchObject({ id: EXPORT, kind: "video", dubId: null });
-        return options.missing ? null : row;
+        const elsewhere = (where.projectId ?? PROJECT) !== PROJECT || (where.clipId ?? CLIP) !== CLIP;
+        return options.missing || elsewhere ? null : row;
       },
       count: async ({ where }: { where: { workspaceId?: string; kind: string; status: unknown } }) => {
         expect(where).toMatchObject({ kind: "editor_package", status: { in: ["queued", "rendering"] } });
@@ -111,7 +113,9 @@ function world(options: { tier?: string; variant?: object; editorPackage?: Packa
     create: (input: Omit<typeof target, "variantId"> & { variantId?: string } = target) => run(() => clipExportService.createEditorPackage(SCOPE, input)),
     detail: () => run(() => clipExportService.getOwnedDetail(SCOPE, PROJECT, CLIP, EXPORT)),
     views: () => run(() => clipExportService.getEditorPackages(SCOPE, EXPORT)),
-    grant: (variantId?: string) => run(() => clipExportService.issueEditorPackageGrant(SCOPE, EXPORT, variantId, { credentialKind: "session" })) };
+    grant: (variantId?: string, parent: { projectId?: string; clipId?: string } = {}) =>
+      run(() => clipExportService.issueEditorPackageGrant(SCOPE, { exportId: EXPORT, variantId, ...parent }, { credentialKind: "session" })),
+    read: (variantId?: string) => run(() => readEditorPackages(SCOPE, { exportId: EXPORT, variantId }, { credentialKind: "api_key" })) };
 }
 
 describe("creating an Editor Package", () => {
@@ -253,5 +257,22 @@ describe("a download link", () => {
     await refusal({ editorPackage: packageRow({ status: "rendering" }) }, "editor_package_not_ready");
     await refusal({ editorPackage: packageRow({ status: "failed" }) }, "editor_package_not_ready");
     await refusal({ missing: true }, "export_not_found");
+  });
+
+  test("is only given for the Project and Clip the caller names", async () => {
+    const { grant } = world({ editorPackage: ready(new Date(Date.now() + HOUR)) });
+    expect(await grant(VARIANT, { projectId: PROJECT, clipId: CLIP })).toMatchObject({ fileName: "Big-Idea-editor-package.zip" });
+    await expect(grant(VARIANT, { projectId: uuid("b2"), clipId: CLIP })).rejects.toMatchObject({ code: "export_not_found" });
+    await expect(grant(VARIANT, { projectId: PROJECT, clipId: uuid("c2") })).rejects.toMatchObject({ code: "export_not_found" });
+  });
+
+  test("one format that ends during an integration's read leaves the others readable", async () => {
+    const now = new Date();
+    // Live by the database clock, with too little left to sign a link.
+    const ending = ready(new Date(now.getTime() + 500));
+    const both = world({ now, secondFormat: true, editorPackage: ending, secondPackage: { ...ready(new Date(now.getTime() + HOUR)), id: uuid("f2") } });
+    expect(await both.read()).toMatchObject({ exportId: EXPORT, packages: [{ variantId: OTHER_VARIANT, status: "ready", download: { fileName: "Big-Idea-editor-package.zip" } }] });
+    await expect(both.read(VARIANT)).rejects.toMatchObject({ code: "editor_package_expired" });
+    await expect(world({ now, editorPackage: ending }).read()).rejects.toMatchObject({ code: "editor_package_expired" });
   });
 });

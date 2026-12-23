@@ -3,6 +3,9 @@ import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
 import { syncClipExportAggregate } from "./clip-export-aggregates";
 import { clipExportService } from "./clip-export.service";
 import { withExecutionDispatches } from "./execution-dispatch-runtime";
+import * as renderGroups from "./render-group-lifecycle";
+import { isExportRun, isPackageRun } from "./render-run-kind";
+import * as watermarks from "./watermark-clearance";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { workspaceService } from "./workspace.service";
 
@@ -31,6 +34,8 @@ interface EventRow { id: string; seq: number; dedupeKey: string; payload: Record
 function fakeDatabase(rows: Record<string, Record<string, Handler>>) {
   const events: EventRow[] = [];
   const statements: string[] = [];
+  /** The idempotency keys of the runs that were admitted. */
+  const runKeys: string[] = [];
   const dispatches = new Map<string, Record<string, unknown>>();
   const defaults: Record<string, Handler> = {
     findUnique: () => null, findFirst: () => null, findMany: () => [], count: () => 0,
@@ -56,7 +61,10 @@ function fakeDatabase(rows: Record<string, Record<string, Handler>>) {
       dispatches.set(String(id), row);
       return [row];
     }
-    if (sql.includes('INSERT INTO "WorkflowRun"')) return [{ id: values[0] }];
+    if (sql.includes('INSERT INTO "WorkflowRun"')) {
+      runKeys.push(String(values[2]));
+      return [{ id: values[0] }];
+    }
     if (sql.includes('UPDATE "Project"')) return [{ workflowEventSeq: events.length + 1 }];
     if (sql.includes('AS "first"')) return [{ first: events[0]?.seq ?? null, last: events.at(-1)?.seq ?? null }];
     if (sql.includes('"ExecutionEpoch"')) return [{ epoch: 1, admissionOpen: true }];
@@ -92,7 +100,7 @@ function fakeDatabase(rows: Record<string, Record<string, Handler>>) {
     }));
     return { value, drained };
   };
-  return { client, events, statements, request };
+  return { client, events, statements, runKeys, request };
 }
 
 const liveRun = { id: RUN, projectId: PROJECT, stage: "clip_rendering", attemptId: null, status: "waiting", progress: 40, generation: 1, deploymentEpoch: 1,
@@ -172,15 +180,16 @@ describe("queueing a failed export again", () => {
 });
 
 describe("creating an export", () => {
-  const create = async (active: object | null, workflowRunId: string | null = null) => {
+  const create = async (active: object | null, workflowRunId: string | null = null, kind = "video") => (await handoff(active, workflowRunId, kind)).events.map((event) => event.payload.changes);
+  const handoff = async (active: object | null, workflowRunId: string | null, kind: string) => {
     const db = fakeDatabase({
-      clipExport: { findFirst: () => ({ id: EXPORT, projectId: PROJECT, clipId: CLIP, retryCount: 0, createdAt: NOW, variants: [{ render: { id: "render-0", status: "pending", workflowRunId } }] }) },
+      clipExport: { findFirst: () => ({ id: EXPORT, projectId: PROJECT, clipId: CLIP, kind, retryCount: 0, createdAt: NOW, variants: [{ render: { id: "render-0", status: "pending", workflowRunId } }] }) },
       executionEpoch: { findUniqueOrThrow: () => ({ epoch: 1, changedAt: new Date(0) }) },
       workflowRun: { findFirst: () => active, findUniqueOrThrow: () => liveRun, update: () => liveRun },
     });
     await db.request(() => (db.client as { $transaction(work: (tx: never) => Promise<void>): Promise<void> }).$transaction((tx) =>
       new WorkflowRunLifecycle({ prisma: db.client as never }).handoffClipExportWithinTransaction(tx, EXPORT, SCOPE.workspaceId)));
-    return db.events.map((event) => event.payload.changes);
+    return db;
   };
 
   test("never joins a run it does not already belong to, so it never waits behind the clips", async () => {
@@ -190,6 +199,43 @@ describe("creating an export", () => {
   test("on a new run, or when its work already has a run, adds nothing", async () => {
     expect(await create(null)).toEqual([[{ kind: "project" }]]);
     expect(await create(liveRun, RUN)).toEqual([]);
+  });
+
+  test("an Editor Package gets a run that says so for as long as it exists", async () => {
+    const [video, pack] = [await handoff(null, null, "video"), await handoff(null, null, "editor_package")].map((db) => ({ idempotencyKey: db.runKeys[0]! }));
+    expect(video!.idempotencyKey).toBe(`export:${EXPORT}:0`);
+    expect([isExportRun(video!), isPackageRun(video!)]).toEqual([true, false]);
+    expect([isExportRun(pack!), isPackageRun(pack!)]).toEqual([true, true]);
+  });
+});
+
+describe("telling people that videos are ready", () => {
+  /** Settles a run that finished one render, with `others` as the Project's other live runs. */
+  const settle = async (idempotencyKey: string, others: string[] = []) => {
+    const lifecycle = new WorkflowRunLifecycle({ prisma: {} as never });
+    const told: unknown[] = [];
+    const stub = (target: object, method: string, value: unknown) => restores.push(spyOn(target as never, method as never).mockImplementation((async () => value) as never));
+    stub(renderGroups, "renderGroupParentSettlement", { eligible: true, notify: true, requested: 1, succeeded: 1, failed: 0, superseded: 0, progress: 100 });
+    stub(watermarks, "clearProjectWatermarksWithinTransaction", undefined);
+    stub(lifecycle, "settleTerminalRenderLineage", { status: "completed", errorCode: null, requested: 1, succeeded: 1, failed: 0, superseded: 0, notification: "clips_ready" });
+    stub(lifecycle, "emitFinishedOperations", undefined);
+    stub(lifecycle, "admitLateRenderFollowUp", null);
+    restores.push(spyOn(lifecycle as never, "appendEvent" as never).mockImplementation((async (_tx: never, event: { notification?: string }) => { told.push(event.notification); }) as never));
+    const db = fakeDatabase({ workflowRun: {
+      findUniqueOrThrow: () => ({ ...liveRun, idempotencyKey }),
+      count: ({ where }: { where: { NOT?: { idempotencyKey: { startsWith: string } } } }) => others.filter((key) => !where.NOT || !key.startsWith(where.NOT.idempotencyKey.startsWith)).length,
+    } });
+    // The rows a run rendered can be gone by now, as after a failed package was made again: every read here finds none.
+    await (lifecycle as unknown as { settleRenderWorkSetWithinTransaction(tx: unknown, ref: object): Promise<unknown> })
+      .settleRenderWorkSetWithinTransaction(db.client, { workflowRunId: RUN, projectId: PROJECT, eventId: RUN });
+    return told;
+  };
+
+  test("an Editor Package's run tells nobody, and never keeps an export from telling", async () => {
+    expect(await settle(`export-package:${EXPORT}`)).toEqual([undefined]);
+    expect(await settle(`export:${EXPORT}:0`, [`export-package:${EXPORT}`])).toEqual(["clips_ready"]);
+    expect(await settle(`export:${EXPORT}:0`, [`export:${CLIP}:0`])).toEqual([undefined]);
+    expect(await settle("render-1", [`export:${CLIP}:0`])).toEqual(["clips_ready"]);
   });
 });
 
@@ -203,7 +249,7 @@ test("a settled run leaves late renders to the clips' live run, and drains them 
     const lifecycle = new WorkflowRunLifecycle({ prisma: db.client as never }) as unknown as { admitLateRenderFollowUp(tx: unknown, attempt: { workflowRunId: string; projectId: string }): Promise<string | null> };
     const { value } = await db.request(() => lifecycle.admitLateRenderFollowUp(db.client, { workflowRunId: RUN, projectId: PROJECT }));
     // Another export's run takes no late work, so it does not count.
-    expect(asked).toEqual([[{ idempotencyKey: { startsWith: "export:" } }, { idempotencyKey: { startsWith: "export-retry:" } }]]);
+    expect(asked).toEqual([["export:", "export-retry:", "export-package:"].map((startsWith) => ({ idempotencyKey: { startsWith } }))]);
     return { followUp: value, events: db.events.map((event) => event.payload.status) };
   };
   expect(await settle(liveRun)).toEqual({ followUp: null, events: [] });
@@ -219,6 +265,7 @@ test("an export's run freezes only the renders it was admitted with; the clips' 
   };
   expect(await adopted(`export:${EXPORT}:0`)).toBe(false);
   expect(await adopted(`export-retry:${EXPORT}:1`)).toBe(false);
+  expect(await adopted(`export-package:${EXPORT}`)).toBe(false);
   expect(await adopted(`drain-${RUN}`)).toBe(true);
 });
 

@@ -6,7 +6,7 @@ import { readExecutionAdmission, assertExecutionAdmissionOpen, type ExecutionAdm
 import { queueLibraryIndex, recoverLibraryIndex } from "./library-index";
 import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentProgress, renderGroupParentSettlement, type RenderGroupAdmission } from "./render-group-lifecycle";
 import { renderGroupExecutionInputHash, renderGroupExportIdentity, renderGroupConfigurationFromIdentity, partitionRenderGroups, retryableTransactionFailure, type RenderGroupRef } from "./render-group-contract";
-import { isExportRun, notExportRun } from "./render-run-kind";
+import { isExportRun, isPackageRun, notExportRun, notPackageRun, packageRunKey } from "./render-run-kind";
 import { hasFeature } from "./plan-features";
 import { exportWithHistoryWhere } from "./clip-history";
 import { Prisma, type PrismaClient, type WorkflowRun, type Project } from "@prisma/client";
@@ -752,7 +752,8 @@ export class WorkflowRunLifecycle {
       // Explicit retry admission owns its own budget. A missing retry parent
       // cannot be reconstructed from the original export acceptance timestamp.
       if (exported.retryCount !== 0) throw new Error("render_retry_handoff_missing");
-      const admitted = await this.admitWithinTransaction(tx, { projectId: exported.projectId, stage: "clip_rendering", idempotencyKey: `export:${exportId}:${exported.retryCount}` });
+      const admitted = await this.admitWithinTransaction(tx, { projectId: exported.projectId, stage: "clip_rendering",
+        idempotencyKey: exported.kind === "editor_package" ? packageRunKey(exportId) : `export:${exportId}:${exported.retryCount}` });
       run = await tx.workflowRun.update({ where: { id: admitted.id }, data: { operationDeadlineAt: deadline } });
     }
     await tx.$queryRaw`SELECT "id" FROM "WorkflowRun" WHERE "id" = ${run.id}::uuid FOR UPDATE`;
@@ -2893,15 +2894,12 @@ export class WorkflowRunLifecycle {
       return { status: "pending", requested: run.requestedCount ?? 0, succeeded: decision.succeeded, failed: decision.failed, superseded: decision.superseded, followUpWorkflowRunId: null };
     }
     const members = await tx.renderGroupMember.findMany({ where: { workflowRunId: ref.workflowRunId, invalidatedAt: null }, select: { clipRenderId: true } });
-    const variants = await tx.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) }, workflowRunId: ref.workflowRunId },
-      select: { id: true, status: true, exportVariantId: true, exportVariant: { select: { export: { select: { kind: true } } } } } });
+    const variants = await tx.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) }, workflowRunId: ref.workflowRunId }, select: { id: true, status: true, exportVariantId: true } });
     const terminal = await this.settleTerminalRenderLineage(tx, event, { requestedCount: decision.requested, variants, failureErrorCode: "render_work_set_failed" });
     // An export that finishes while the Project still renders tells nobody: the run that ends later does.
-    // An Editor Package is not a video: its run tells nobody, and it keeps no other run from telling.
-    const packageRun = variants.some(variant => variant.exportVariant?.export.kind === "editor_package");
-    const tellPeople = decision.notify && !packageRun && (!isExportRun(run) || await tx.workflowRun.count({ where: { projectId: ref.projectId, stage: "clip_rendering",
-      status: { in: ["queued", "running", "waiting"] }, id: { not: ref.workflowRunId },
-      NOT: { renderVariants: { some: { exportVariant: { export: { kind: "editor_package" } } } } } } }) === 0);
+    // An Editor Package's run tells nobody, and it keeps no other run from telling.
+    const tellPeople = decision.notify && !isPackageRun(run) && (!isExportRun(run) || await tx.workflowRun.count({ where: { projectId: ref.projectId, stage: "clip_rendering",
+      status: { in: ["queued", "running", "waiting"] }, id: { not: ref.workflowRunId }, ...notPackageRun } }) === 0);
     await this.appendEvent(tx, { ...event, status: terminal.status, progress: 100, errorCode: terminal.errorCode, transition: `terminal:${terminal.status}`, notification: tellPeople ? terminal.notification : undefined });
     // Finished events first: they report this run's outcome, which the reset below
     // would hide by detaching the rows and moving each export's retryCount on.

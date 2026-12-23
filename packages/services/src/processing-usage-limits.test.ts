@@ -36,7 +36,12 @@ function ledger(input: { tier?: string; now?: string } = {}) {
     $queryRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
       const sql = parts.join("?");
       if (sql.includes("ExecutionEpoch")) return [{ epoch: 1, admissionOpen: true }];
-      if (sql.includes("\"inFlight\"")) return [{ inFlight: 0 }];
+      if (sql.includes("\"inFlight\"")) {
+        // An Editor Package's run takes no capacity.
+        expect(sql).toContain('run."idempotencyKey" NOT LIKE ?');
+        expect(values).toContain("export-package:%");
+        return [{ inFlight: 0 }];
+      }
       if (sql.includes("WorkspaceCreditGrant")) {
         const periodStart = values[1] as Date;
         return [{

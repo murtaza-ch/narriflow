@@ -310,7 +310,7 @@ describe("editor packages", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual(grant);
-    expect(issueEditorPackageGrant.mock.calls[0]).toMatchObject([actor, EXPORT_ID, VARIANT_ID, { credentialKind: "session" }]);
+    expect(issueEditorPackageGrant.mock.calls[0]).toMatchObject([actor, { projectId: PROJECT_ID, clipId: CLIP_ID, exportId: EXPORT_ID, variantId: VARIANT_ID }, { credentialKind: "session" }]);
   });
 
   test("the services' refusals keep their code and status", async () => {

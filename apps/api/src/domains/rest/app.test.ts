@@ -610,7 +610,7 @@ describe("REST v1 editor packages", () => {
     expect(await response.json()).toEqual({ exportId: EXPORT_ID, packages: [{ ...preparing, download: null }, { ...ready, download: grant }] });
     expect(requireActor).toHaveBeenCalledWith(USER_ID, WORKSPACE_ID, "content.download");
     expect(issue).toHaveBeenCalledTimes(1);
-    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID }), EXPORT_ID, OTHER_VARIANT_ID, { credentialKind: "api_key" });
+    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID }), { exportId: EXPORT_ID, variantId: OTHER_VARIANT_ID }, { credentialKind: "api_key" });
     const one = await call(`${path}?variantId=${VARIANT_ID}`);
     expect(await one.json()).toEqual({ exportId: EXPORT_ID, packages: [{ ...preparing, download: null }] });
   }));

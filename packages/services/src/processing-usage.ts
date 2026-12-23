@@ -24,6 +24,7 @@ import {
 } from "./expected-domain-failure";
 import { readExecutionAdmission, assertExecutionAdmissionOpen, type ExecutionAdmission } from "./execution-admission";
 import type { MaintenancePage, MaintenancePageResult } from "./execution-maintenance";
+import { packageRunKeyPattern } from "./render-run-kind";
 import { releaseExpiredSpeechCleanupHolds } from "./speech-cleanup-analysis";
 import { readWorkspaceLimits, WORKSPACE_LIMIT_OVERRIDE_SELECT, type WorkspaceLimits, workspaceLimits } from "./workspace-limits";
 
@@ -459,7 +460,8 @@ export class ProcessingUsage {
   /** Videos in flight: unsettled intakes still importing plus Projects with
    * an active Workflow Run or accepted export renders that have no run yet.
    * An ingested intake waiting for its owner to commit setup keeps its
-   * credits reserved but no longer occupies capacity; it isn't processing. */
+   * credits reserved but no longer occupies capacity; it isn't processing.
+   * An Editor Package has its own limit and never keeps a video out. */
   private async inFlight(db: Db, workspaceId: string) {
     const rows = await db.$queryRaw<Array<{ inFlight: number }>>`
       SELECT (
@@ -471,7 +473,8 @@ export class ProcessingUsage {
         (SELECT COUNT(*) FROM "Project" project
           WHERE project."workspaceId" = ${workspaceId}::uuid AND (
             EXISTS (SELECT 1 FROM "WorkflowRun" run
-              WHERE run."projectId" = project."id" AND run."status" IN ('queued', 'running', 'waiting'))
+              WHERE run."projectId" = project."id" AND run."status" IN ('queued', 'running', 'waiting')
+                AND run."idempotencyKey" NOT LIKE ${packageRunKeyPattern})
             OR EXISTS (SELECT 1 FROM "ClipRender" render
               JOIN "Clip" clip ON clip."id" = render."clipId"
               WHERE clip."projectId" = project."id" AND render."status" = 'pending'

@@ -154,7 +154,7 @@ import {
 	workspaceService,
 	type WorkspaceCapability,
 } from "./workspace.service";
-import { isExportRun, notExportRun } from "./render-run-kind";
+import { isExportRun, notExportRun, notPackageRun } from "./render-run-kind";
 import { getWorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { appendWorkspaceEvent } from "./workspace-event";
 import {
@@ -1127,6 +1127,7 @@ export class ProjectService {
 								projectId,
 								stage: { in: ["stt", "moment_detection", "clip_rendering"] },
 								status: { in: ["queued", "running", "waiting"] },
+								...notPackageRun,
 							},
 							select: { id: true },
 						});

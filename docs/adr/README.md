@@ -42,3 +42,4 @@ Add an ADR when a decision is costly to reverse, would surprise a reader without
 - [0034: Database admission is per isolate: six Database Slots, bounded waits](0034-database-slots.md)
 - [0035: 4K is a Clip Export a person asks for, decided at admission and rendered one aspect at a time](0035-4k-exports.md)
 - [0036: The admin dashboard is a separate browser client of the same API, admitted by its own staff chain](0036-admin-dashboard.md)
+- [0037: An Editor Package is a Clip Export of its own kind, drawn by the clip renderer and stored for a day](0037-editor-packages.md)

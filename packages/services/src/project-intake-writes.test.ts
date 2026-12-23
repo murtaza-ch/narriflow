@@ -3,9 +3,11 @@ import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
 import { buildGenerationContentPack, finishingSettingsSchema, type GenerationDraft } from "@narriflow/validators";
 import { brandTemplateService } from "./brand-template.service";
 import { IngestJobLifecycle } from "./ingest-job-lifecycle";
+import * as operationReceipts from "./operation-receipt-runtime";
 import { ProcessingUsage } from "./processing-usage";
 import { projectRetentionService } from "./project-retention.service";
 import { projectService } from "./project.service";
+import { packageRunKey } from "./render-run-kind";
 import { withServiceEnvironment } from "./runtime-environment";
 import { prismaUploadSessionPersistence } from "./upload-session.service";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
@@ -295,4 +297,28 @@ describe("intake pack writes carry Finishing", () => {
     expect(packs).toHaveLength(1);
     expect(packs[0]).toMatchObject({ projectId: PROJECT, maxClips: 5, finishing: FINISHING, recipe: RECIPE });
   });
+});
+
+test("a fresh generation waits for the Project's own work, and never for an Editor Package", async () => {
+  member();
+  stub(ProcessingUsage.prototype, "settle", (async () => ({ outcome: "settled" })) as never);
+  stub(WorkflowRunLifecycle.prototype, "admitTranscript", (async () => { throw new Error(STOP); }) as never);
+  const regenerate = async (live: string[]) => {
+    const tx = {
+      $queryRaw: rawQuery,
+      project: { findFirst: async () => ({ id: PROJECT, ingestStatus: "ready", transcript: { status: "completed" } }) },
+      workflowRun: {
+        findFirst: async ({ where }: { where: { status: unknown; NOT?: { idempotencyKey: { startsWith: string } } } }) => {
+          const run = live.find((key) => !where.NOT || !key.startsWith(where.NOT.idempotencyKey.startsWith));
+          return run ? { id: RUN } : null;
+        },
+      },
+      clipRender: { findFirst: async () => null },
+    };
+    stub(operationReceipts, "getOperationReceiptExecutor", (() => ({ execute: ({ mutate }: { mutate(tx: unknown): Promise<unknown> }) => mutate(tx) })) as never);
+    return inDatabase({}, () => projectService.triggerGeneration(SCOPE, PROJECT,
+      { contentPack: buildGenerationContentPack({ maxClips: 6 }), languageCode: "en", forceRegenerate: true }, "again", { mutation: { clientIdempotencyKey: "again" } as never }));
+  };
+  await expect(regenerate([packageRunKey(PROJECT)])).rejects.toThrow(STOP);
+  await expect(regenerate([packageRunKey(PROJECT), `export:${PROJECT}:0`])).rejects.toMatchObject({ code: "project_has_active_workflow" });
 });

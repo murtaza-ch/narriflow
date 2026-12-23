@@ -11,16 +11,19 @@ export async function createEditorPackage(actor: ActorScope, input: { exportId: 
   return clipExportService.createEditorPackage(actor, { ...await locateExport(actor, input.exportId), variantId: input.variantId });
 }
 
-/** The live packages of an export, or the one of `variantId`, each with a fresh link once it is ready.
- * A package that expired or was never made is a refusal, not an empty list. */
+/** The live packages of an export, or the one of `variantId`, each with a fresh link once it is ready. A package that
+ * expires during the read is left out. A package that expired or was never made is a refusal, not an empty list. */
 export async function readEditorPackages(actor: ActorScope, input: { exportId: string; variantId?: string }, options: { credentialKind: string }) {
-  const packages = (await clipExportService.getEditorPackages(actor, input.exportId)).filter((view) => !input.variantId || view.variantId === input.variantId);
+  const views = (await clipExportService.getEditorPackages(actor, input.exportId)).filter((view) => !input.variantId || view.variantId === input.variantId);
+  const packages = (await Promise.all(views.map(async (view): Promise<(EditorPackageView & { download: EditorPackageDownload | null }) | null> => {
+    if (view.status !== "ready") return { ...view, download: null };
+    try {
+      return { ...view, download: await clipExportService.issueEditorPackageGrant(actor, { exportId: input.exportId, variantId: view.variantId }, options) };
+    } catch (error) {
+      if (error instanceof ClipExportError && error.code === "editor_package_expired") return null;
+      throw error;
+    }
+  }))).filter((view) => view !== null);
   if (packages.length === 0) throw new ClipExportError("editor_package_expired", userErrorMessage("editor_package_expired")!);
-  return {
-    exportId: input.exportId,
-    packages: await Promise.all(packages.map(async (view): Promise<EditorPackageView & { download: EditorPackageDownload | null }> => ({
-      ...view,
-      download: view.status === "ready" ? await clipExportService.issueEditorPackageGrant(actor, input.exportId, view.variantId, options) : null,
-    }))),
-  };
+  return { exportId: input.exportId, packages };
 }

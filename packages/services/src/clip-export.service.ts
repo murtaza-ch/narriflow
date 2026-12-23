@@ -623,6 +623,9 @@ export async function admitEditorPackageWithinTransaction(
   return { packageId: row.id };
 }
 
+/** The export whose packages are read. A caller that names a Project and Clip gets only their export. */
+type EditorPackageParent = { exportId: string; projectId?: string; clipId?: string };
+
 /** An export's formats with the package made from each, for `toEditorPackageViews`. */
 const editorPackageVariantInclude = {
   editorPackage: { select: { id: true, status: true, progress: true, errorCode: true, packageExpiresAt: true, variants: { select: { storageKey: true, sizeBytes: true } } } },
@@ -1184,19 +1187,18 @@ export class ClipExportService {
 
   /** The live Editor Packages of an export, one per format that has one. */
   async getEditorPackages(scope: ActorScope, exportId: string): Promise<EditorPackageView[]> {
-    return toEditorPackageViews(requirePrisma(), (await this.loadEditorPackages(scope, exportId)).variants);
+    return toEditorPackageViews(requirePrisma(), (await this.loadEditorPackages(scope, { exportId })).variants);
   }
 
   /** One short-lived private link to a finished Editor Package. A package stays downloadable for its whole day
    * after a downgrade, as finished exports do. No link outlives the package, and the audit log never records one. */
   async issueEditorPackageGrant(
     scope: ActorScope,
-    exportId: string,
-    variantId: string | undefined,
+    input: EditorPackageParent & { variantId?: string },
     options: { credentialKind: string },
   ): Promise<EditorPackageDownload> {
-    const row = await this.loadEditorPackages(scope, exportId);
-    const variant = editorPackageVariant(row.variants, variantId);
+    const row = await this.loadEditorPackages(scope, input);
+    const variant = editorPackageVariant(row.variants, input.variantId);
     const [view] = await toEditorPackageViews(requirePrisma(), [variant]);
     if (!view) throw editorPackageError("editor_package_expired");
     const key = variant.editorPackage?.variants[0]?.storageKey;
@@ -1215,10 +1217,10 @@ export class ClipExportService {
     return { downloadUrl, fileName, linkExpiresAt, packageExpiresAt: view.expiresAt };
   }
 
-  private async loadEditorPackages(scope: ActorScope, exportId: string) {
+  private async loadEditorPackages(scope: ActorScope, { exportId, projectId, clipId }: EditorPackageParent) {
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download");
     const row = await requirePrisma().clipExport.findFirst({
-      where: { id: exportId, ...ordinaryClipExportWhere, workspaceId: scope.workspaceId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+      where: { id: exportId, projectId, clipId, ...ordinaryClipExportWhere, workspaceId: scope.workspaceId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
       select: {
         id: true, projectId: true, clip: { select: { title: true, hookText: true } },
         variants: { orderBy: exportVariantOrder, include: editorPackageVariantInclude },
