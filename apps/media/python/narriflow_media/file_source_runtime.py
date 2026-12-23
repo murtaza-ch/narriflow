@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .control import ExecutionControlError
-from .fetch import ExistingSourceAudio,FileSnapshot,VerifiedSourceFile,SourceFetchFailure,probe_failure,verify_source_audio_binding
+from .fetch import ExistingSourceAudio,FileSnapshot,VerifiedSourceFile,SourceFetchFailure,probe_failure,verify_source_audio_binding,verify_stream_ends
 from .manifest import MediaSource,MAX_SOURCE_BYTES,build_audio_manifest
 from .process import MediaProcessError,printed_output,report_progress_line,run_owned_process_async
 from .source_sink import ScopedSourceSink,_environment
@@ -148,6 +148,8 @@ async def publish_original(session,package,work,path,content_type,*,runtime,sink
     command=package.command;before=FileSnapshot.read(path);probe=await runtime.probe(path)
     # A plan cap is enforced on the measured duration before extraction or upload.
     if max_source_seconds is not None and _duration(probe)>max_source_seconds:raise SourceFetchFailure('ingest_max_duration_exceeded')
+    # Whether or not this operation takes the sound: a picture cut short is never the original.
+    if not pad_short_audio:verify_stream_ends(probe)
     snapshot,sha=await runtime.hash(path)
     if before!=snapshot or completed is not None and (completed.sha256!=sha or completed.byte_length!=snapshot.size):raise SourceFetchFailure('source_audio_video_mismatch')
     manifest=source_manifest(command,probe,snapshot,sha)

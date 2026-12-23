@@ -49,6 +49,26 @@ class ServiceSourceRemuxTests(unittest.IsolatedAsyncioTestCase):
                                      capture_output=True, text=True, check=True).stdout.split()
             self.assertEqual(sorted(streams), ["audio", "video"])
 
+    async def test_a_real_file_whose_picture_stops_before_its_sound_is_told_by_its_stream_ends(self):
+        from narriflow_media.fetch import SourceFetchFailure, verify_stream_ends
+        with tempfile.TemporaryDirectory() as directory:
+            session = SimpleNamespace(assert_live=lambda: None, remaining_seconds=120, on_process_start=lambda pid: None, cancel_event=Event())
+            runtime = NativeFileRuntime(session)
+            for picture_seconds, whole in [(10, True), (6, False)]:
+                work = Path(directory) / str(picture_seconds)
+                work.mkdir()
+                delivered = work / "original.bin"
+                subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc=size=320x240:rate=25:duration={picture_seconds}",
+                                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=10", "-c:v", "libx264", "-g", "25",
+                                "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", str(delivered)], check=True)
+                probe = await runtime.probe(await runtime.remux_faststart(delivered, work))
+                self.assertAlmostEqual(probe["durationSec"], 10, delta=0.1)
+                if whole:
+                    verify_stream_ends(probe)
+                else:
+                    with self.assertRaisesRegex(SourceFetchFailure, "source_audio_video_mismatch"):
+                        verify_stream_ends(probe)
+
     async def test_an_unreadable_download_is_a_retryable_failure_that_leaves_no_output(self):
         from narriflow_media.fetch import SourceFetchFailure
         with tempfile.TemporaryDirectory() as directory:

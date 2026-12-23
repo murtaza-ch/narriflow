@@ -176,7 +176,7 @@ class FormatChoiceTests(unittest.TestCase):
 
 
 class SharperDownloadTests(unittest.IsolatedAsyncioTestCase):
-    async def download(self, *, sharper, failure=None, seconds=60.0, times=1, widths=(1920, 3840)):
+    async def download(self, *, sharper, failure=None, seconds=60.0, ends=(60.0, 60.0), times=1, widths=(1920, 3840)):
         """The formats asked for, the delivered file and the log lines."""
         asked, source = [], YouTubeSource("_123456789-")
         class Runtime(YtDlpSourceRuntime):
@@ -195,7 +195,8 @@ class SharperDownloadTests(unittest.IsolatedAsyncioTestCase):
                 path.write_bytes(b"media")
                 return f"{path}\n".encode()
             async def probe(self, path):
-                return {"hasVideo": True, "durationSec": seconds}
+                picture, *sound = ends
+                return {"hasVideo": True, "durationSec": seconds, "facts": {"videos": [{"endTimeSec": picture}], "audios": [{"endTimeSec": end} for end in sound]}}
         with tempfile.TemporaryDirectory() as directory, patch("narriflow_media.fetch_runtime.log_sharper_failure") as log:
             work = Path(directory).resolve()
             runtime = Runtime(token_provider_url="http://127.0.0.1:4416", on_process_start=lambda pid: None, sharper=sharper)
@@ -221,6 +222,15 @@ class SharperDownloadTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_sharper_file_that_was_cut_short_ends_in_1080p(self):
         _asked, path, log = await self.download(sharper=True, seconds=50.0)
         self.assertEqual((path, log), ("video.mp4", ["source_audio_video_mismatch"]))
+
+    async def test_a_sharper_file_whose_picture_ends_before_its_sound_ends_in_1080p(self):
+        # The container is as long as the video should be: only the picture's own end shows the cut.
+        _asked, path, log = await self.download(sharper=True, ends=(36.0, 60.0))
+        self.assertEqual((path, log), ("video.mp4", ["source_audio_video_mismatch"]))
+
+    async def test_a_sharper_file_without_sound_is_kept(self):
+        _asked, path, log = await self.download(sharper=True, ends=(60.0,))
+        self.assertEqual((path, log), ("sharper/video.mp4", []))
 
     async def test_nothing_sharper_is_asked_for_when_there_is_none(self):
         self.assertEqual(await self.download(sharper=True, widths=(1280, 1920)), ([("399+140", 2700)], "video.mp4", []))
