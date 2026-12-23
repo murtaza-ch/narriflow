@@ -101,6 +101,29 @@ describe("BillingPlans", () => {
     expect(markup).not.toContain("Continue with Creator");
   });
 
+  test("a cancelled team can buy Business only, and sees the seats it will pay for", () => {
+    const markup = render({
+      ...current,
+      status: "canceled",
+      workspaceAccessStatus: "restricted",
+      desiredAdditionalSeats: 2,
+    }, true, { requestedInterval: "monthly", focusTier: "pro" });
+    expect(markup).toContain("Continue with Business");
+    expect(markup).toContain("Plus 2 paid seats for your admins and editors: $10 a month.");
+    expect(markup).not.toContain("Continue with Creator");
+    expect(markup).not.toContain("Continue with Pro");
+    expect(markup).not.toContain("Open billing portal");
+    expect(render(current)).not.toContain("paid seats for your admins");
+  });
+
+  test("an unpaid subscription on Free offers the portal and no second Checkout", () => {
+    const markup = render({ ...current, status: "payment_failed", actions: ["open_portal"] });
+    expect(markup).toContain("Payment needed");
+    expect(markup).toContain("Open billing portal");
+    expect(markup).not.toContain("Checkout was not completed");
+    expect(markup).not.toContain("Continue with");
+  });
+
   test("shows verified Business seat facts without raw provider state", () => {
     const markup = render({
       ...current,

@@ -21,7 +21,7 @@ Billing execution controls, defaults, and hard ranges:
 
 | Variable | Default | Allowed |
 | --- | ---: | ---: |
-| `WORKSPACE_BILLING_LEASE_MS` | 60,000 | 1,000–300,000 |
+| `WORKSPACE_BILLING_LEASE_MS` | 60,000 | 30,000–300,000 |
 | `WORKSPACE_BILLING_PROVIDER_DEADLINE_MS` | 10,000 | 100–120,000 |
 | `WORKSPACE_BILLING_PROVIDER_CALL_BUDGET` | 4 | 1–20 |
 
@@ -74,7 +74,7 @@ The owner previews a change before confirming a ten-minute quote. The immutable 
 
 - Higher tiers and same-tier monthly-to-annual changes are immediate upgrades. `payment_behavior=pending_if_incomplete` and `proration_behavior=always_invoice` keep existing subscription items until payment succeeds. A decline or unfinished 3DS returns the verified hosted invoice for recovery. Pending payment never grants the target tier or resets this month's credit usage. While an upgrade awaits payment, the owner sees **Complete payment** (the verified hosted invoice) and **Keep current plan**, which voids that invoice so Stripe discards the pending update. An unpaid pending update also expires on its own within 23 hours; Stripe then voids its invoice.
 - Lower tiers and same-tier annual-to-monthly changes are scheduled at the verified current period end. The two-phase Subscription Schedule keeps the existing paid phase, applies the target phase without proration, then releases into ordinary renewal.
-- The owner can keep the current plan by releasing a Narriflow-owned schedule. Releasing does not cancel the subscription. Foreign schedules require support. Remove a scheduled change before using portal cancellation, because Stripe's portal does not cancel scheduled subscriptions.
+- The owner can keep the current plan by releasing a Narriflow-owned schedule. Releasing does not cancel the subscription. **Keep current plan** sends the change the owner saw (state, tier, interval, effective date). When a different change is stored, or none, it is refused with `plan_change_outdated` (HTTP 409) before any Stripe call; the live subscription is compared again before Stripe is changed. The screen then reads the current state, so a stale tab cannot remove a newer change. Foreign schedules require support. Remove a scheduled change before using portal cancellation, because Stripe's portal does not cancel scheduled subscriptions.
 - Once the final target phase begins, reconciliation releases its owned schedule; portal admission also performs this safe finalization. The underlying subscription keeps running and can be canceled normally.
 - Business future phases use the target interval's seat price. Reconciliation updates both current and future phases from committed membership so removed seats cannot return at renewal. Future phases below Business omit seats. Existing below-Business membership restrictions apply only after the lower tier actually takes effect.
 - Recover past-due/unpaid invoices and pending cancellation before another plan change. "Outstanding" follows Stripe: a finalized, unpaid (`open` or `uncollectible`) invoice. A renewal invoice in its normal hour-long `draft` window does not block a change. The catalog creates no trials; manually created trial subscriptions must finish or be repaired before this flow. An in-progress upgrade invoice must be paid or resolved before a replacement is submitted.
@@ -112,7 +112,7 @@ Then verify isolated Stripe test customers and, where the paid-period boundary m
 - A customer Stripe verifiably deleted commits Free through the same retention transition, clears the customer, canonical subscription, and seat item, and frees the Checkout slot, so the owner can start over with a new customer. A 404 is not deletion: it can mean the wrong key or mode, so it retries and keeps access.
 - Period-end cancellation keeps paid access through the verified provider end date.
 - A Workspace without non-owner members is never restricted by plan: a personal Workspace returns to active Free after paid access ends.
-- Any Workspace whose plan lacks `workspace.members` (everything below Business) and still has non-owner members, Viewers included, is restricted. This covers a Business-to-Pro or Business-to-Creator change as well as paid access ending. The owner retains billing, viewing, downloads, demotions, and removals. Processing, publishing, API/MCP, editing, and every new member (Viewers included) stop until the owner upgrades or removes the members. One rule, `projectWorkspaceAccessStatus`, decides this in the same transaction that commits the projection, and every membership change wakes reconciliation so a removal lifts the restriction promptly.
+- Any Workspace whose plan lacks `workspace.members` (everything below Business) and still has non-owner members, Viewers included, is restricted. This covers a Business-to-Pro or Business-to-Creator change as well as paid access ending. The owner retains billing, viewing, downloads, demotions, and removals. Processing, publishing, API/MCP, editing, and every new member (Viewers included) stop until the owner upgrades or removes the members. Once the subscription has verifiably ended, the owner can start Checkout again, for Business only (see Checkout admission). While an unpaid or paused subscription is still open, the owner recovers it in the portal instead. One rule, `projectWorkspaceAccessStatus`, decides this in the same transaction that commits the projection, and every membership change wakes reconciliation so a removal lifts the restriction promptly.
 - New members and invitations require `workspace.members`; below Business they are refused with `plan_feature_required` (HTTP 402).
 - After a downgrade, versioned exports keep their accepted output settings, image and dub requests with durable reservations finish under their accepted grant, and accepted branding or censoring is never silently stripped.
 
@@ -122,8 +122,21 @@ Then verify isolated Stripe test customers and, where the paid-period boundary m
 - Subscription Checkout sessions are created with `expires_at` 31 minutes ahead (Stripe's 30-minute minimum plus a minute so a late-arriving request is not rejected), so an abandoned Checkout holds the slot for about half an hour, not Stripe's 24-hour default. Narriflow never expires a session itself, including on a cancel return.
 - A new client key for the same plan and interval resumes the open session. A different choice while a session is open or being prepared is refused with `checkout_in_progress` (HTTP 409, details: plan, interval, session expiry).
 - Before a session is created or resumed, Workspace Billing retrieves the customer's subscriptions. Any subscription that is not `canceled` or `incomplete_expired` routes to the portal with `billing_portal_required`, regardless of the projected Free tier.
+- A Workspace that still has non-owner members can only buy a plan with team members. Another plan is refused with `checkout_requires_business` (HTTP 409) before any Stripe call, because it would take the money and leave the Workspace restricted. The Business card names the paid seats and their price. Checkout itself lists only the plan; reconciliation adds the seats once the subscription is verified.
 - A completed Checkout awaiting reconciliation is never replaced. The slot is freed only by a verified expired session, a failed Checkout payment, a completed Checkout whose subscription has verifiably ended, or a preparation that never bound a session within two minutes. A session URL is only returned to the slot holder, so an abandoned preparation cannot leave a payable session behind.
 - A replayed client key whose attempt lost the slot returns `checkout_attempt_terminal`; the browser discards the key and starts again.
+
+### Checks without a webhook
+
+A webhook only makes a check happen sooner. Without one, `nextReconcileAt` is the earliest of:
+
+- **Open payment.** An open Checkout is checked about 2, 4, 8 and 16 minutes after it was created, then a minute after it expires. An upgrade awaiting payment follows the same doubling up to once an hour, then a minute after the pending update expires: under 30 checks in its 23 hours. Binding a Checkout session schedules the first check, so closing the tab after paying does not delay access.
+- **Known end.** One minute after the current period, trial or complimentary plan ends, for a renewal, a scheduled downgrade or a cancellation. If Stripe has not moved the subscription on by then, it is checked every five minutes for up to an hour.
+- **Daily check.** Every other healthy account.
+
+### Which subscription is used
+
+A customer can hold several subscriptions. Reconciliation takes one that grants a plan, then the stored canonical one if it can still bill, then any other that can still bill, then the stored canonical one. An ended subscription therefore never hides one that can still charge the customer.
 
 ### Seats and lock order
 
@@ -135,7 +148,7 @@ Then verify isolated Stripe test customers and, where the paid-period boundary m
 
 Provider timeouts retain the last verified projection and retry with bounded backoff. Missing metadata, customer conflicts, multiple paid subscriptions, duplicate or unknown seat items, unknown prices, and incomplete pagination move the account to attention. Automated repair never cancels, merges, refunds, deletes, or changes provider billing.
 
-The one cancellation Workspace Billing performs is for a deleted owner. When Clerk deletes a user, each Workspace they owned passes to its oldest remaining admin (the subscription is untouched and the admin stops counting as a billable seat), except a personal Workspace, which never changes hands. A Workspace with no admin to take over records `cancelAtPeriodEndRequestedAt` on its Billing Account. Reconciliation, picked up by the hourly `billing_wakes` page, then sets Stripe `cancel_at_period_end` (releasing a Narriflow-owned plan-change schedule first) and retries every five minutes until the provider shows it; a foreign schedule or multiple entitled subscriptions need support. Paid access ends at the verified period end, as with portal cancellation. Deletion itself is never refused, and a repeat webhook delivery changes nothing. Ownership changes are logged as `workspace_owner_deleted` with the outcome. Inspect a stuck one with `workspace_billing_owner_deletion_cancel_failed`; the operator command reconciles but still never cancels by hand.
+The one cancellation Workspace Billing performs is for a deleted owner. When Clerk deletes a user, each Workspace they owned passes to its oldest remaining admin (the subscription is untouched and the admin stops counting as a billable seat), except a personal Workspace, which never changes hands. A Workspace with no admin to take over records `cancelAtPeriodEndRequestedAt` on its Billing Account. Reconciliation, picked up by the hourly `billing_wakes` page, then sets Stripe `cancel_at_period_end` (releasing a Narriflow-owned plan-change schedule first, also when the subscription is past due) and retries every five minutes until the provider shows it; a foreign schedule or multiple entitled subscriptions need support. Paid access ends at the verified period end, as with portal cancellation. Deletion itself is never refused, and a repeat webhook delivery changes nothing. Ownership changes are logged as `workspace_owner_deleted` with the outcome. Inspect a stuck one with `workspace_billing_owner_deletion_cancel_failed`; the operator command reconciles but still never cancels by hand.
 
 ## Diagnosis and safe reconciliation
 
@@ -176,12 +189,15 @@ The refund marks that Project's settled usage `refunded` and resolves every open
 Diagnosis guide:
 
 - Accepted or duplicate event but stale UI: inspect the accepted Workflow registration, then inspect `nextReconcileAt`, claim age, lease, and retry diagnostics, then reconcile once.
+- Account changed without a new registration: owner transfer, member deletion and a cancellation request change `nextReconcileAt` or `seatRevision` but queue nothing. The hourly `billing_wakes` page, or an exact reconcile command, sees that the current generation was registered for other facts and binds a new one. No manual step is needed, and one such account does not stop the page for the others.
 - `retrying`: check Stripe availability and provider deadlines. Preserve current access and let bounded backoff continue.
 - `payment_action_required`: confirm the fixed grace deadline and direct the owner to the portal. Do not reset the deadline.
 - `attention_required`: inspect ownership, subscription count, price mapping, and seat-item count. Correct sandbox metadata/catalog configuration only after identifying the exact Workspace.
 - Customer or subscription conflict: stop automation and escalate. Never merge or delete automatically.
 - Seat mismatch: compare committed Admin/Editor count to provider seat quantity, ensure interval-specific seat price, then reconcile. Viewer changes are free. Look for `workspace_billing_seat_convergence_failed` diagnostics; access is already settled while seats retry.
 - `checkout_in_progress`: an open or preparing Checkout holds the slot. The owner can resume the same plan and interval, or wait for the session to expire (at most about 31 minutes after it was created). Never expire or delete sessions manually as a fix without identifying the Workspace.
+- `checkout_requires_business`: the Workspace has non-owner members. The owner chooses Business or removes the members first.
+- `plan_change_outdated`: the plan change was replaced, applied or removed after the owner opened the page. Nothing was changed; the owner reads the refreshed status and decides again.
 - Never pause payment collection on a subscription in Stripe. The subscription stays `active` and nothing in Workspace Billing reads `pause_collection`, so the Workspace would keep its paid plan and its Projects without paying, and the 28-day retention clock would never start. There is no pause: the owner cancels, and the paid Projects stay 28 days after paid access ends.
 - Retention dispute: compare the verified provider effective time to the Project deadline. A verified upgrade whose provider effective time (when the customer paid) is before the deadline keeps the Project if its purge has not started, even when we verify it after the deadline. Once the purge has started, nothing is restored. A payment after the deadline never restores a Project.
 

@@ -1,6 +1,10 @@
 import {
+  type BillingInterval,
+  BUSINESS_ADDITIONAL_SEAT_PRICE_CENTS,
+  formatUsdCents,
   hasFeature,
   PAID_ACCESS_ENDED_GRACE_DAYS,
+  type PaidPricingTier,
   planDefinition,
   type WorkspaceBillingView,
 } from "@narriflow/validators";
@@ -31,6 +35,36 @@ export function canStartBillingCheckout(input: {
 }
 
 /**
+ * The plans Checkout may offer. A team whose plan ended needs one with team
+ * members: any other would take the money and leave the Workspace restricted,
+ * so the API refuses it too.
+ */
+export function checkoutTiers(
+  view: Pick<WorkspaceBillingView, "workspaceAccessStatus">,
+  availableTiers: PaidPricingTier[],
+): PaidPricingTier[] {
+  return view.workspaceAccessStatus === "restricted"
+    ? availableTiers.filter((tier) => hasFeature(tier, "workspace.members"))
+    : availableTiers;
+}
+
+/**
+ * The seats a returning team pays for on top of Business. Checkout itself lists
+ * only the plan, and the seats join the subscription once it is verified, so
+ * their price is named here, before paying. Null when there are none.
+ */
+export function checkoutSeatNote(
+  view: Pick<WorkspaceBillingView, "desiredAdditionalSeats">,
+  tier: PaidPricingTier,
+  interval: BillingInterval,
+): string | null {
+  const seats = view.desiredAdditionalSeats;
+  if (tier !== "business" || seats === 0) return null;
+  const price = `${formatUsdCents(seats * BUSINESS_ADDITIONAL_SEAT_PRICE_CENTS[interval])} a ${interval === "annual" ? "year" : "month"}`;
+  return `Plus ${seats} paid ${seats === 1 ? "seat" : "seats"} for your admins and editors: ${price}. ${seats === 1 ? "It is" : "They are"} added to your subscription after checkout.`;
+}
+
+/**
  * Whether a newly read, provider-verified view changes what the rest of the app
  * shows: the plan and interval, workspace access, subscription status, or the
  * seats on the subscription. Only these refresh credits, entitlements and
@@ -55,12 +89,16 @@ export function billingViewChangesEntitlements(
  * How an upgrade prompt should route this workspace. A first subscription
  * picks an interval for Checkout. Plan choices are available for a
  * paid, current, active subscription: a restricted or attention state also
- * opens the portal, but to repair billing, so those go to the billing page.
+ * opens the portal, but to repair billing, so those go to the billing page. So
+ * does a team whose plan ended: the prompt offers every plan, and only Business
+ * works for it.
  */
 export function upgradeBillingMode(
   view: Pick<WorkspaceBillingView, "actions" | "plan" | "health" | "workspaceAccessStatus">,
 ): "checkout" | "change_plan" | "billing" {
-  if (view.actions.includes("start_checkout")) return "checkout";
+  if (view.actions.includes("start_checkout")) {
+    return view.workspaceAccessStatus === "restricted" ? "billing" : "checkout";
+  }
   if (
     view.actions.includes("open_portal") &&
     view.plan !== "free" &&
@@ -133,16 +171,44 @@ export function cancelConsequences(view: WorkspaceBillingView): string | null {
   return `Your ${planDefinition(view.plan).name} plan stays active until ${endDate}. After that your workspace moves to Free. Projects from this plan stay until ${deadline}, then expire. ${kept} The Free plan can't edit or apply brand kits, so they stay locked, and features it doesn't include stop working, until you subscribe again. Posts scheduled after ${endDate} won't be sent. Subscribe again before ${deadline} to keep these projects.`;
 }
 
+/**
+ * What stopped a subscription that is still open while the Workspace is on Free,
+ * and what its owner does about it in the portal. It is recovered there and never
+ * bought again. Null when no subscription is left to recover.
+ */
+function openSubscriptionOnFree(view: WorkspaceBillingView): { cause: string; repair: string } | null {
+  if (view.plan !== "free" || !view.actions.includes("open_portal")) return null;
+  if (view.status === "paused") {
+    return { cause: "Your subscription is paused", repair: "check your payment method" };
+  }
+  return view.status === "payment_failed" || view.status === "payment_past_due"
+    ? { cause: "We couldn't charge your card", repair: "pay the unpaid invoice" }
+    : null;
+}
+
+/** The only way a Workspace is restricted is a plan without team members that still has some. */
+function restrictedBody(view: WorkspaceBillingView): string {
+  if (hasFeature(view.plan, "workspace.members")) {
+    return "Processing, publishing, API, MCP, and new paid members are paused. Viewing, downloads and billing repair remain available to the owner.";
+  }
+  const open = openSubscriptionOnFree(view);
+  if (open) {
+    return `${open.cause}, so this workspace is on the Free plan, which doesn't include team members. Open the billing portal to ${open.repair}, or remove the members. You can still view and download everything.`;
+  }
+  return view.actions.includes("start_checkout")
+    ? "The Free plan doesn't include team members. Subscribe to Business or remove the members to keep working. You can still view and download everything."
+    : "This plan doesn't include team members. Remove them or upgrade to Business to keep working. You can still view and download everything.";
+}
+
 export function billingStatusPresentation(
   view: WorkspaceBillingView,
 ): BillingStatusPresentation {
-  if (view.workspaceAccessStatus === "restricted") {
+  // A team that just bought Business stays restricted until Stripe confirms it. It has
+  // nothing left to do, so it reads that the plan is activating, not that it must pay.
+  if (view.workspaceAccessStatus === "restricted" && view.health !== "activating") {
     return {
       headline: "Workspace access is restricted",
-      // The only way a Workspace is restricted is a plan without team members that still has some.
-      body: hasFeature(view.plan, "workspace.members")
-        ? "Processing, publishing, API, MCP, and new paid members are paused. Viewing, downloads and billing repair remain available to the owner."
-        : "This plan doesn't include team members. Remove them or upgrade to Business to keep working. You can still view and download everything.",
+      body: restrictedBody(view),
       dateLabel: view.graceDeadlineAt ? "Restriction began after" : null,
       dateValue: view.graceDeadlineAt ? formatDateTime(view.graceDeadlineAt) : null,
       primaryAction: view.actions.includes("open_portal") ? "open_portal" : null,
@@ -193,7 +259,7 @@ export function billingStatusPresentation(
     return {
       headline: "Payment action required",
       body: view.graceDeadlineAt && view.plan === "free"
-        ? `We couldn't charge your card, so your workspace moved to Free on ${formatBillingChangeDate(view.graceDeadlineAt)} UTC. Projects from your paid plan expire on ${projectsExpireOn(view.graceDeadlineAt)} UTC. Subscribe again before then to keep them.`
+        ? `We couldn't charge your card, so your workspace moved to Free on ${formatBillingChangeDate(view.graceDeadlineAt)} UTC. Projects from your paid plan expire on ${projectsExpireOn(view.graceDeadlineAt)} UTC. Pay the unpaid invoice in the billing portal before then to keep them.`
         : view.graceDeadlineAt
         ? `We couldn't charge your card. Update your payment method by ${formatBillingChangeDate(view.graceDeadlineAt)} UTC to keep your ${planDefinition(view.plan).name} plan. After that your workspace moves to Free and your projects expire on ${projectsExpireOn(view.graceDeadlineAt)} UTC.`
         : "Viewing, downloads and billing repair remain available during the recovery window. Update the payment method before the deadline to keep processing and publishing active.",
@@ -204,6 +270,18 @@ export function billingStatusPresentation(
             dateValue: view.graceDeadlineAt ? formatDateTime(view.graceDeadlineAt) : null,
           }),
       primaryAction: view.actions.includes("open_portal") ? "open_portal" : null,
+      live: "polite",
+      tone: "warning",
+    };
+  }
+  const open = openSubscriptionOnFree(view);
+  if (open) {
+    return {
+      headline: view.status === "paused" ? "Subscription paused" : "Payment needed",
+      body: `${open.cause}, so this workspace is on the Free plan. Open the billing portal to ${open.repair}.`,
+      dateLabel: null,
+      dateValue: null,
+      primaryAction: "open_portal",
       live: "polite",
       tone: "warning",
     };

@@ -262,6 +262,38 @@ describe("BillingPlans focus recovery", () => {
     expect(container.textContent).toContain("Review Business");
   });
 
+  test("keeping the current plan names the change on screen, and an outdated one shows the current change", async () => {
+    const seen = { state: "scheduled" as const, tier: "pro" as const, interval: "monthly" as const, effectiveAt: "2026-11-27T12:00:00.000Z" };
+    const paid: WorkspaceBillingView = { ...retryingView, plan: "business", health: "current", actions: ["open_portal"], planChange: seen };
+    const calls: Array<{ path: string; body: unknown }> = [];
+    let outdated = true;
+    globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (path.endsWith("/cancel")) {
+        return outdated ? Response.json({ error: "plan_change_outdated" }, { status: 409 }) : Response.json({ kind: "unchanged", effectiveAt: null });
+      }
+      return Response.json({ kind: "reconciled", view: { ...paid, planChange: outdated ? { ...seen, tier: "creator" } : null } });
+    }) as unknown as typeof fetch;
+    const container = await renderBilling(paid);
+    const keep = () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Keep current plan"));
+
+    await act(async () => { keep()?.click(); await browser.happyDOM.waitUntilComplete(); });
+    expect(calls).toEqual([
+      { path: "/api/billing/plan-change/cancel", body: { change: seen } },
+      { path: "/api/billing/reconcile", body: undefined },
+    ]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("so nothing was removed");
+    expect(container.textContent).toContain("Switching to Creator");
+    expect(container.textContent).not.toContain("The scheduled plan change was removed");
+
+    outdated = false;
+    await act(async () => { keep()?.click(); await browser.happyDOM.waitUntilComplete(); });
+    expect(calls[2]?.body).toEqual({ change: { ...seen, tier: "creator" } });
+    expect(container.textContent).toContain("The scheduled plan change was removed");
+    expect(keep()).toBeUndefined();
+  });
+
   test("coming back from Checkout shows only the state the API verified", async () => {
     const free: WorkspaceBillingView = {
       ...retryingView,

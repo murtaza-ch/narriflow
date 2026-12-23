@@ -397,11 +397,19 @@ describe("plan changes", () => {
   test("cancelling and reading the pending payment stay in the admitted Workspace", async () => {
     const billing = service();
     const app = appFor(billing);
-    const cancel = post("/billing/plan-change/cancel", { workspaceId: "untrusted" });
+    const change = { state: "scheduled", tier: "creator", interval: "monthly", effectiveAt: "2026-11-01T00:00:00.000Z" };
+    // Which change the owner saw is required: without it a stale tab could undo a newer one.
+    for (const body of [undefined, {}, { change: null }, { change: { ...change, tier: "free" } }, { change, workspaceId: "untrusted" }]) {
+      const invalid = post("/billing/plan-change/cancel", body);
+      expect((await app.request(invalid.path, invalid.init)).status).toBe(400);
+    }
+    expect(billing.cancelScheduledPlanChange).not.toHaveBeenCalled();
+    const cancel = post("/billing/plan-change/cancel", { change });
     expect((await app.request(cancel.path, cancel.init)).status).toBe(200);
     expect(billing.cancelScheduledPlanChange.mock.calls[0]?.[0]).toEqual({
       userId: user.id,
       workspaceId: WORKSPACE_ID,
+      change,
     });
     const payment = post("/billing/plan-change/payment");
     expect((await app.request(payment.path, payment.init)).status).toBe(200);

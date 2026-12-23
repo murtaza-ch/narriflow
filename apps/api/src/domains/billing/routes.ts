@@ -4,6 +4,7 @@ import {
   cancelBusinessWorkspaceCheckoutRequestSchema,
   checkoutRequestSchema,
   checkoutReturnRequestSchema,
+  planChangeCancelRequestSchema,
   planChangeConfirmRequestSchema,
   planChangePreviewRequestSchema,
 } from "@narriflow/validators/api/billing";
@@ -213,12 +214,13 @@ export function createBillingRoutes(deps: BillingRouteDeps) {
       );
     })
 
-    .post("/billing/plan-change/cancel", async (c) => {
+    .post("/billing/plan-change/cancel", validate("json", planChangeCancelRequestSchema), async (c) => {
       const actor = getActor(c);
       return c.json(
         await billingService.cancelScheduledPlanChange({
           userId: actor.actorUserId,
           workspaceId: actor.workspaceId,
+          change: c.req.valid("json").change,
         }),
         200,
       );

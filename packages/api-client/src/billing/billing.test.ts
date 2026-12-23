@@ -153,6 +153,7 @@ describe("billing commands", () => {
     const { runtime, calls, scope } = setup(
       () => jsonResponse({ quote }, { headers: WORKSPACE }),
       () => jsonResponse({ kind: "applied", effectiveAt: quote.effectiveAt }, { headers: WORKSPACE }),
+      () => jsonResponse({ kind: "unchanged", effectiveAt: null }, { headers: WORKSPACE }),
       () => jsonResponse({ url: null }, { headers: WORKSPACE }),
       () => jsonResponse({ kind: "reconciled", view }, { headers: WORKSPACE }),
     );
@@ -161,11 +162,15 @@ describe("billing commands", () => {
       (await actions.previewPlanChange({ clientIdempotencyKey: checkout.clientIdempotencyKey, tier: "pro", interval: "monthly" })).id,
     ).toBe(quote.id);
     expect((await actions.confirmPlanChange(quote.id)).kind).toBe("applied");
+    const change = { state: "scheduled" as const, tier: "creator" as const, interval: "monthly" as const, effectiveAt: "2026-11-27T12:00:00.000Z" };
+    expect((await actions.cancelPlanChange(change)).kind).toBe("unchanged");
+    expect(JSON.parse(String(calls.at(-1)?.init.body))).toEqual({ change });
     expect(await actions.pendingPaymentUrl()).toBeNull();
     expect((await actions.reconcile()).kind).toBe("reconciled");
     expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
       "/api/billing/plan-change/preview",
       "/api/billing/plan-change/confirm",
+      "/api/billing/plan-change/cancel",
       "/api/billing/plan-change/payment",
       "/api/billing/reconcile",
     ]);

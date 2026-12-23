@@ -37,7 +37,8 @@ export interface WorkspacePlanChangeProvider {
   retrievePlanChangeSubscription?(subscriptionId: string): Promise<PlanChangeSubscription>;
   previewPlanChange?(input: { subscriptionId: string; customerId: string; items: PlanChangeItem[]; prorationDate: number }): Promise<{ amountDue: number; currency: string }>;
   applyPlanChange?(input: { workspaceId: string; subscription: PlanChangeSubscription; items: PlanChangeItem[]; kind: "immediate" | "scheduled"; prorationDate: number; quoteId: string; recovering?: boolean }): Promise<PlanChangeResult>;
-  cancelScheduledPlanChange?(input: { workspaceId: string; subscription: PlanChangeSubscription }): Promise<void>;
+  /** Checks that the subscription and its schedule belong to this Workspace, and nothing about whether the plan may change. */
+  cancelScheduledPlanChange?(input: { workspaceId: string; subscription: Pick<PlanChangeSubscription, "id" | "customerId"> }): Promise<void>;
   /** Abandon an upgrade still awaiting payment by voiding its invoice; Stripe then discards the pending update. */
   cancelPendingPlanChange?(input: { workspaceId: string; subscription: PlanChangeSubscription }): Promise<void>;
   synchronizeScheduledSeats?(input: { workspaceId: string; subscriptionId: string; desired: number; revision: number }): Promise<void>;
@@ -47,6 +48,9 @@ export interface WorkspacePlanChangeProvider {
 export type { BillingInterval, BillingPlanChange, PaidPricingTier, PlanChangeQuote, PlanChangeResult };
 
 const itemPrices = (items: PlanChangeItem[]) => JSON.stringify(items.map(({ priceId, quantity }) => ({ priceId, quantity })).sort((a, b) => a.priceId.localeCompare(b.priceId)));
+/** Whether both name one change: a replaced change always differs in one of these. */
+const samePlanChange = (left: BillingPlanChange | null, right: BillingPlanChange) => left !== null && left.state === right.state && left.tier === right.tier && left.interval === right.interval
+  && (left.effectiveAt ? Date.parse(left.effectiveAt) : null) === (right.effectiveAt ? Date.parse(right.effectiveAt) : null);
 const sourceIdentity = (value: PlanChangeSubscription) => JSON.stringify({ id: value.id, customerId: value.customerId, items: value.items.map(({ id, priceId, quantity }) => ({ id, priceId, quantity })).sort((a, b) => a.priceId.localeCompare(b.priceId)), periodStart: value.periodStart, periodEnd: value.periodEnd });
 
 const CLAIM_RETRIES = 8;
@@ -130,6 +134,14 @@ export function createWorkspacePlanChanges(dependencies: {
     const mapping = base && catalog.basePrice(base.priceId);
     if (mapping?.tier === quote.public.tier && mapping.interval === quote.public.interval) return { kind: "applied", effectiveAt: null };
     return null;
+  }
+  /** The change now attached at the provider, in the form the billing view shows it. */
+  function attachedChange({ pending, schedule }: PlanChangeSubscription): BillingPlanChange | null {
+    const base = (pending ?? schedule)?.items.map((item) => catalog.basePrice(item.priceId)).find((item) => item !== null);
+    if (!base) return null;
+    return pending
+      ? { state: "pending_payment", tier: base.tier, interval: base.interval, effectiveAt: null }
+      : { state: "scheduled", tier: base.tier, interval: base.interval, effectiveAt: new Date(schedule!.effectiveAt * 1000).toISOString() };
   }
   async function confirmQuote(quote: StoredPlanChangeQuote, renew: () => Promise<void>, recovering = false): Promise<PlanChangeResult> {
     if (quote.phase === "expired") throw new WorkspaceBillingError("plan_change_quote_expired");
@@ -249,18 +261,22 @@ export function createWorkspacePlanChanges(dependencies: {
     /**
      * "Keep current plan": undo a scheduled downgrade, or abandon an upgrade that
      * is still awaiting payment. Either way the owner stays on the plan they pay for.
+     * `change` is the one the owner saw, so a stale tab can never undo a newer one.
      */
-    async cancelScheduledPlanChange(input: { workspaceId: string; actorUserId: string }): Promise<PlanChangeResult> {
+    async cancelScheduledPlanChange(input: { workspaceId: string; actorUserId: string; change: BillingPlanChange }): Promise<PlanChangeResult> {
       return exclusive(input, true, async (renew) => {
         if (await store.readConfirmingPlanChangeQuote(input.workspaceId)) throw new WorkspaceBillingError("plan_change_busy");
+        const projection = await store.readProjection(input.workspaceId);
+        if (!samePlanChange(projection?.planChange ?? null, input.change)) throw new WorkspaceBillingError("plan_change_outdated");
         const { subscription } = await current(input.workspaceId);
+        // The stored view can be behind the provider, which decides what is undone.
+        if (!samePlanChange(attachedChange(subscription), input.change)) throw new WorkspaceBillingError("plan_change_outdated");
         if (subscription.pending) {
           if (!provider.cancelPendingPlanChange) throw new WorkspaceBillingError("plan_change_not_configured");
           await renew();
           await provider.cancelPendingPlanChange({ workspaceId: input.workspaceId, subscription });
           return { kind: "unchanged", effectiveAt: null };
         }
-        if (!subscription.schedule) return { kind: "unchanged", effectiveAt: null };
         if (!provider.cancelScheduledPlanChange) throw new WorkspaceBillingError("plan_change_not_configured");
         await renew();
         await provider.cancelScheduledPlanChange({ workspaceId: input.workspaceId, subscription });

@@ -15,6 +15,8 @@ export const planChangePreviewRequestSchema = z.object({
   interval: billingIntervalSchema,
 }).strict();
 export const planChangeConfirmRequestSchema = z.object({ quoteId: z.uuid() }).strict();
+/** "Keep current plan" names the change the owner saw, so a newer one is never undone in its place. */
+export const planChangeCancelRequestSchema = z.object({ change: billingPlanChangeSchema }).strict();
 export const planChangeQuoteSchema = z.object({
   id: z.uuid(),
   tier: paidPricingTierSchema,

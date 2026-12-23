@@ -1,4 +1,4 @@
-import { appendBillingLeaseWatchdog, claimSurvivesQueueing, commandClaimId, queueBillingReconciliation, recoverBillingReconciliation, type BillingReconciliationClaim } from "./billing-reconciliation";
+import { appendBillingLeaseWatchdog, BILLING_LEASE_MAX_MS, BILLING_LEASE_MIN_MS, claimSurvivesQueueing, commandClaimId, queueBillingReconciliation, recoverBillingReconciliation, type BillingReconciliationClaim } from "./billing-reconciliation";
 import { deliverExecutionDispatches } from "./execution-dispatch-runtime";
 import { readExecutionAdmission } from "./execution-admission";
 import { appendProgressRevocation, deliverProgressAfterCommit } from "./progress-outbox";
@@ -127,6 +127,37 @@ export const CHECKOUT_PREPARATION_WINDOW_MS = 2 * 60_000;
  */
 const CHECKOUT_SESSION_LIFETIME_MS = 31 * 60_000;
 
+/** A payment the owner can finish at any moment until it closes, whether or not a webhook reports it. */
+export interface AwaitingPayment {
+  since: Date;
+  until: Date;
+}
+
+export function checkoutPayment(expiresAt: Date): AwaitingPayment {
+  return { since: new Date(expiresAt.getTime() - CHECKOUT_SESSION_LIFETIME_MS), until: expiresAt };
+}
+
+const PAYMENT_CHECK_MIN_MS = 2 * 60_000;
+const PAYMENT_CHECK_MAX_MS = 60 * 60_000;
+/** Long enough after a known end for the provider to have acted on it. */
+const CHECK_AFTER_END_MS = 60_000;
+/** How long to keep looking for a period change the provider is late with. */
+const LATE_PERIOD_CHANGE_MS = 60 * 60_000;
+
+/**
+ * The next check of an open payment, or `null` once it has closed. Each wait is
+ * as long as the payment has been open, so checks run after about 2, 4, 8 and 16
+ * minutes and then hourly: under 30 for a 23-hour upgrade payment. The wait
+ * comes from the payment's own times, so no check count has to be stored.
+ */
+export function nextPaymentCheckAt(now: Date, payment: AwaitingPayment): Date | null {
+  const last = payment.until.getTime() + CHECK_AFTER_END_MS;
+  if (last <= now.getTime()) return null;
+  const open = now.getTime() - payment.since.getTime();
+  const wait = Math.min(PAYMENT_CHECK_MAX_MS, Math.max(PAYMENT_CHECK_MIN_MS, open));
+  return new Date(Math.min(now.getTime() + wait, last));
+}
+
 export function createBillingCatalog(input: BillingCatalogInput): BillingCatalog {
   const seen = new Set<string>();
   for (const entry of [...input.basePrices, ...input.seatPrices]) {
@@ -158,7 +189,7 @@ export function createBillingCatalog(input: BillingCatalogInput): BillingCatalog
     }
   }
   const numericLimits = [
-    ["leaseMs", input.worker.leaseMs, 1_000, 300_000],
+    ["leaseMs", input.worker.leaseMs, BILLING_LEASE_MIN_MS, BILLING_LEASE_MAX_MS],
     ["providerDeadlineMs", input.worker.providerDeadlineMs, 100, 120_000],
     ["providerCallBudget", input.worker.providerCallBudget, 1, 20],
   ] as const;
@@ -193,6 +224,8 @@ export interface ProviderSubscription {
   cancelAt?: Date | null;
   planChange?: BillingPlanChange | null;
   planScheduleId?: string | null;
+  /** Set while an upgrade waits for its payment. */
+  pendingPayment?: AwaitingPayment | null;
   /** A free plan from Narriflow: a trial that ends at `trialEnd` and never charges. */
   complimentary?: boolean;
 }
@@ -452,6 +485,7 @@ export interface WorkspaceBillingStore extends WorkspacePlanChangeStore {
     };
     /** Seats stay unconverged after a provider failure; retry on the changed cadence. */
     seatConvergenceFailed?: boolean;
+    awaitingPayment?: AwaitingPayment | null;
   }): Promise<WorkspaceBillingProjection>;
   commitNoSubscriptionState(input: {
     workspaceId: string;
@@ -460,6 +494,7 @@ export interface WorkspaceBillingStore extends WorkspacePlanChangeStore {
     health: "current" | "activating";
     /** Unbinds the customer and its seat item and frees the Checkout slot. */
     customerDeleted?: boolean;
+    awaitingPayment?: AwaitingPayment | null;
     now: Date;
   }): Promise<WorkspaceBillingProjection>;
   readDesiredSeatState(workspaceId: string): Promise<{
@@ -511,7 +546,10 @@ export interface WorkspaceBillingStore extends WorkspacePlanChangeStore {
     customerId: string;
     now: Date;
   }): Promise<void>;
-  /** Fenced: only the attempt holding the slot may bind a session. */
+  /**
+   * Fenced: only the attempt holding the slot may bind a session. It also starts
+   * the checks of that session, so a payment is found without a webhook or a return.
+   */
   bindCheckoutSession(input: {
     attemptId: string;
     sessionId: string;
@@ -560,6 +598,7 @@ const workspaceBillingFailureCatalog = {
   checkout_attempt_terminal: "conflict",
   checkout_in_progress: "conflict",
   checkout_not_configured: "unavailable",
+  checkout_requires_business: "conflict",
   checkout_session_conflict: "conflict",
   customer_identity_conflict: "conflict",
   portal_not_configured: "unavailable",
@@ -572,6 +611,7 @@ const workspaceBillingFailureCatalog = {
   plan_change_not_configured: "unavailable",
   plan_change_schedule_conflict: "conflict",
   plan_change_busy: "conflict",
+  plan_change_outdated: "conflict",
   plan_change_quote_missing: "missing",
   plan_change_quote_expired: "conflict",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
@@ -590,6 +630,7 @@ const workspaceBillingSafeMessages: Record<WorkspaceBillingErrorCode, string> = 
   checkout_attempt_terminal: "The previous Checkout is no longer available. Start a new one safely",
   checkout_in_progress: "Another Checkout for this workspace is already in progress",
   checkout_not_configured: "Billing is temporarily unavailable",
+  checkout_requires_business: "This workspace has team members, so it needs the Business plan. Choose Business, or remove the members first",
   checkout_session_conflict: "Checkout ownership could not be verified. Contact support",
   customer_identity_conflict: "The billing account needs support before it can be changed",
   portal_not_configured: "The billing portal is temporarily unavailable",
@@ -602,6 +643,7 @@ const workspaceBillingSafeMessages: Record<WorkspaceBillingErrorCode, string> = 
   plan_change_not_configured: "Plan changes are temporarily unavailable",
   plan_change_schedule_conflict: "This subscription schedule needs support before it can be changed",
   plan_change_busy: "Billing is updating. Try again in a moment",
+  plan_change_outdated: "Your plan change is different now. Check what is planned, then try again",
   plan_change_quote_missing: "This plan-change quote could not be found",
   plan_change_quote_expired: "This quote expired. Review a fresh quote before continuing",
 };
@@ -632,31 +674,39 @@ export class WorkspaceBillingAttemptLost extends Error {
   }
 }
 
+/** When the provider will next change this subscription on its own: a renewal, a scheduled plan or its end. */
+export function nextProviderChangeAt(subscription: ProviderSubscription): Date | null {
+  if (!ENTITLED_SUBSCRIPTION_STATUSES.has(subscription.status)) return null;
+  return subscription.complimentary ? subscription.trialEnd : subscription.currentPeriodEnd;
+}
+
+function verifiedCadenceMs(health: WorkspaceBillingHealth, changed: boolean): number {
+  if (health === "activating") return 30_000;
+  if (health === "payment_action_required" || changed) return 5 * 60_000;
+  if (health === "attention_required" || health === "retrying") return 6 * 60 * 60_000;
+  return 24 * 60 * 60_000;
+}
+
 export function nextVerifiedReconcileAt(input: {
   now: Date;
   health: WorkspaceBillingHealth;
   changed: boolean;
   seatStillDue: boolean;
-  /** When a free plan ends: look again just after, whether or not a webhook arrives. */
+  /** A known change at the provider: look again just after it, whether or not a webhook arrives. */
   endsAt?: Date | null;
+  awaitingPayment?: AwaitingPayment | null;
 }): Date {
   if (input.seatStillDue) return input.now;
-  const { endsAt, ...cadence } = input;
-  if (endsAt && endsAt > input.now) {
-    const afterEnd = new Date(endsAt.getTime() + 60_000);
-    const next = nextVerifiedReconcileAt(cadence);
-    return afterEnd < next ? afterEnd : next;
+  const now = input.now.getTime();
+  const due = [now + verifiedCadenceMs(input.health, input.changed)];
+  if (input.endsAt) {
+    const afterEnd = input.endsAt.getTime() + CHECK_AFTER_END_MS;
+    if (afterEnd > now) due.push(afterEnd);
+    else if (now - input.endsAt.getTime() < LATE_PERIOD_CHANGE_MS) due.push(now + 5 * 60_000);
   }
-  if (input.health === "activating") {
-    return new Date(input.now.getTime() + 30_000);
-  }
-  if (input.health === "payment_action_required" || input.changed) {
-    return new Date(input.now.getTime() + 5 * 60_000);
-  }
-  if (input.health === "attention_required" || input.health === "retrying") {
-    return new Date(input.now.getTime() + 6 * 60 * 60_000);
-  }
-  return new Date(input.now.getTime() + 24 * 60 * 60_000);
+  const paymentCheck = input.awaitingPayment && nextPaymentCheckAt(input.now, input.awaitingPayment);
+  if (paymentCheck) due.push(paymentCheck.getTime());
+  return new Date(Math.min(...due));
 }
 
 function snapshotComplimentary(snapshot: unknown): boolean {
@@ -1015,32 +1065,57 @@ export function createPrismaWorkspaceBillingStore(options: {
       });
     },
     async bindCheckoutSession(input) {
-      const bound = await prisma.workspaceCheckoutAttempt.updateMany({
-        where: {
-          id: input.attemptId,
-          activeBillingAccountId: { not: null },
-          OR: [
-            { providerSessionId: null },
-            { providerSessionId: input.sessionId },
-          ],
-        },
-        data: {
-          providerSessionId: input.sessionId,
-          providerPhase: "session_bound",
-          expiresAt: input.expiresAt,
-        },
+      await prisma.$transaction(async (tx) => {
+        await readExecutionAdmission(tx);
+        const attempt = await tx.workspaceCheckoutAttempt.findUnique({
+          where: { id: input.attemptId },
+          select: { billingAccount: { select: { workspaceId: true } } },
+        });
+        if (!attempt) throw new WorkspaceBillingError("checkout_attempt_missing");
+        const { workspaceId } = attempt.billingAccount;
+        await lockWorkspaceUsage(tx, workspaceId);
+        await tx.$queryRaw`SELECT "id" FROM "WorkspaceBillingAccount" WHERE "workspaceId"=${workspaceId}::uuid FOR UPDATE`;
+        const bound = await tx.workspaceCheckoutAttempt.updateMany({
+          where: {
+            id: input.attemptId,
+            activeBillingAccountId: { not: null },
+            OR: [
+              { providerSessionId: null },
+              { providerSessionId: input.sessionId },
+            ],
+          },
+          data: {
+            providerSessionId: input.sessionId,
+            providerPhase: "session_bound",
+            expiresAt: input.expiresAt,
+          },
+        });
+        if (bound.count !== 1) {
+          const holder = await tx.workspaceCheckoutAttempt.findUniqueOrThrow({
+            where: { id: input.attemptId },
+            select: { activeBillingAccountId: true },
+          });
+          throw new WorkspaceBillingError(
+            holder.activeBillingAccountId
+              ? "checkout_session_conflict"
+              : "checkout_attempt_terminal",
+          );
+        }
+        const account = await tx.workspaceBillingAccount.findUniqueOrThrow({
+          where: { workspaceId },
+          select: { nextReconcileAt: true },
+        });
+        const firstCheck = nextPaymentCheckAt(input.now, checkoutPayment(input.expiresAt));
+        if (firstCheck && firstCheck < account.nextReconcileAt) {
+          await tx.workspaceBillingAccount.update({
+            where: { workspaceId },
+            data: { nextReconcileAt: firstCheck },
+          });
+        }
+        // Always queued: a reconcile already reading has not seen this session,
+        // and would otherwise put the next check a day away.
+        await queueBillingReconciliation(tx, workspaceId);
       });
-      if (bound.count === 1) return;
-      const attempt = await prisma.workspaceCheckoutAttempt.findUnique({
-        where: { id: input.attemptId },
-        select: { activeBillingAccountId: true },
-      });
-      if (!attempt) throw new WorkspaceBillingError("checkout_attempt_missing");
-      throw new WorkspaceBillingError(
-        attempt.activeBillingAccountId
-          ? "checkout_session_conflict"
-          : "checkout_attempt_terminal",
-      );
     },
     async recordCheckoutState(input) {
       return prisma.$transaction(async (tx) => {
@@ -1466,6 +1541,7 @@ export function createPrismaWorkspaceBillingStore(options: {
               health: input.health,
               changed: stateChanged,
               seatStillDue: false,
+              awaitingPayment: input.awaitingPayment,
             }),
             reconcileAttemptId: null,
             leaseExpiresAt: null,
@@ -1642,7 +1718,8 @@ export function createPrismaWorkspaceBillingStore(options: {
               health: input.health,
               changed: stateChanged || Boolean(input.seatConvergenceFailed),
               seatStillDue: seatStillDue && !input.seatConvergenceFailed,
-              endsAt: input.subscription.complimentary ? input.subscription.trialEnd : null,
+              endsAt: nextProviderChangeAt(input.subscription),
+              awaitingPayment: input.awaitingPayment,
             }),
             reconcileAttemptId: null,
             leaseExpiresAt: null,
@@ -1791,7 +1868,10 @@ function billingView(row: WorkspaceBillingProjection): WorkspaceBillingView {
       if (row.complimentary) {
         return row.status === "restricted" || row.health === "attention_required" ? ["contact_support"] : [];
       }
-      if (row.status === "restricted") {
+      // A team whose plan verifiably ended has nothing left to manage in the
+      // portal, so it follows the ordinary Free rules below and may buy again.
+      const verifiedFree = row.pricingTier === "free" && (row.health === "current" || row.health === "activating");
+      if (row.status === "restricted" && !verifiedFree) {
         return row.providerCustomerId ? ["open_portal"] : ["contact_support"];
       }
       if (row.health === "attention_required") {
@@ -1865,6 +1945,7 @@ export function createWorkspaceBillingModule(dependencies: {
         dependencies.diagnostics.record({ level: "warn", message: "workspace_billing_plan_change_abandoned", workspaceId, phase: "plan_change_recovery" });
       }
     }
+    let openCheckout: AwaitingPayment | null = null;
     const settleNoSubscription = async (activating: boolean, customerDeleted = false) => {
       if (!attemptId) throw new WorkspaceBillingAttemptLost();
       // Only a Workspace awaiting its first payment is held. An existing Free
@@ -1882,6 +1963,7 @@ export function createWorkspaceBillingModule(dependencies: {
         workspaceStatus,
         health: activating ? "activating" : "current",
         customerDeleted,
+        awaitingPayment: openCheckout,
         now: dependencies.clock.now(),
       });
       const outcome = activating ? "activating" : customerDeleted ? "customer_deleted" : "current_free";
@@ -2027,6 +2109,7 @@ export function createWorkspaceBillingModule(dependencies: {
         status: checkout.status,
         paymentStatus,
       };
+      if (checkout.status === "open") openCheckout = checkoutPayment(checkout.expiresAt);
     }
     if (providerState.subscriptions.length === 0) {
       if (current.pricingTier !== "free") {
@@ -2107,12 +2190,18 @@ export function createWorkspaceBillingModule(dependencies: {
       );
     const hasSubscriptionConflict = entitlementCandidates.length > 1;
     // An entitled subscription outranks the stored canonical one, which may be
-    // the canceled subscription a returning customer has since replaced.
+    // the canceled subscription a returning customer has since replaced. For the
+    // same reason an ended canonical one never hides another that can still bill.
+    const canonical = providerState.subscriptions.find(
+      (candidate) => candidate.id === current.canonicalSubscriptionId,
+    );
+    const canStillBill = (candidate: ProviderSubscription) =>
+      !ENDED_SUBSCRIPTION_STATUSES.has(candidate.status);
     const subscription =
       entitlementCandidates[0]?.subscription ??
-      providerState.subscriptions.find(
-        (candidate) => candidate.id === current.canonicalSubscriptionId,
-      ) ??
+      (canonical && canStillBill(canonical) ? canonical : undefined) ??
+      providerState.subscriptions.find(canStillBill) ??
+      canonical ??
       providerState.subscriptions.find((candidate) => candidate.status !== "canceled") ??
       providerState.subscriptions[0];
     const selectedItems = subscription ? analyzeItems(subscription) : null;
@@ -2335,13 +2424,15 @@ export function createWorkspaceBillingModule(dependencies: {
         if (!provider.cancelSubscriptionAtPeriodEnd) throw new WorkspaceBillingError("plan_change_not_configured");
         // Stripe will not cancel a subscription that a schedule manages. The
         // pending change is moot once the plan is ending; a schedule that is
-        // not ours is refused and retried until support releases it.
+        // not ours is refused and retried until support releases it. The release
+        // checks ownership itself. It must not ask whether the plan may change:
+        // an unpaid invoice would then keep the subscription billing for good.
         if (subscription.planScheduleId) {
-          if (!provider.retrievePlanChangeSubscription || !provider.cancelScheduledPlanChange) throw new WorkspaceBillingError("plan_change_not_configured");
-          await callProvider("release_plan_schedule", async () =>
+          if (!provider.cancelScheduledPlanChange) throw new WorkspaceBillingError("plan_change_not_configured");
+          await callProvider("release_plan_schedule", () =>
             provider.cancelScheduledPlanChange!({
               workspaceId,
-              subscription: await provider.retrievePlanChangeSubscription!(subscription.id),
+              subscription: { id: subscription.id, customerId: providerState.customerId },
             }),
           );
         }
@@ -2392,6 +2483,7 @@ export function createWorkspaceBillingModule(dependencies: {
         seat,
         // Each is a provider mutation that failed and retries on the changed cadence.
         seatConvergenceFailed: seatConvergenceFailed || cancellationFailed || freePlanEndFailed,
+        awaitingPayment: committedSubscription.pendingPayment ?? openCheckout,
       });
     } catch (error) {
       if (error instanceof WorkspaceBillingAttemptLost && providerSeatMutation) {
@@ -2631,6 +2723,10 @@ export function createWorkspaceBillingModule(dependencies: {
         throw new WorkspaceBillingError(
           "billing_portal_required",
         );
+      }
+      // Any other plan would take the payment and leave the Workspace restricted.
+      if (current.hasNonOwnerMembers && !hasFeature(input.targetTier, "workspace.members")) {
+        throw new WorkspaceBillingError("checkout_requires_business");
       }
       const price = dependencies.catalog.basePrices.find(
         (candidate) =>

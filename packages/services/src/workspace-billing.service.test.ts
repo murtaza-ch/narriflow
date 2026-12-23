@@ -4,11 +4,14 @@ import {
   type PaidPricingTier,
   type PricingTier,
 } from "@narriflow/validators";
+import { BILLING_LEASE_MIN_MS } from "./billing-reconciliation";
 import { createInMemoryWorkspaceBillingStore } from "./workspace-billing.memory-store-test-support";
 import {
   createBillingCatalog,
   createWorkspaceBillingModule,
+  nextVerifiedReconcileAt,
   projectWorkspaceAccessStatus,
+  WorkspaceBillingError,
   type ProviderCheckoutSession,
   type ProviderSubscription,
   type WorkspaceBillingProvider,
@@ -463,7 +466,8 @@ describe("Workspace Billing", () => {
         view: {
           plan: "free",
           workspaceAccessStatus: "restricted",
-          actions: ["contact_support"],
+          // Nothing can bill without a customer, so the owner can restore the team.
+          actions: ["start_checkout"],
         },
       });
     expect(await store.readProjection("workspace-collaborative-free"))
@@ -2000,7 +2004,14 @@ describe("Workspace Billing", () => {
         ...catalog,
         worker: { ...catalog.worker, leaseMs: Number.POSITIVE_INFINITY },
       }),
-    ).toThrow("worker.leaseMs must be a finite integer between 1000 and 300000");
+    ).toThrow("worker.leaseMs must be a finite integer between 30000 and 300000");
+    // A lease the background driver would refuse must stop start-up instead.
+    expect(() =>
+      createBillingCatalog({
+        ...catalog,
+        worker: { ...catalog.worker, leaseMs: BILLING_LEASE_MIN_MS - 1 },
+      }),
+    ).toThrow("worker.leaseMs must be a finite integer between 30000 and 300000");
   });
 
   test("reconciles one active monthly subscription into the Workspace projection", async () => {
@@ -2092,6 +2103,8 @@ function checkoutWorld(options: {
   workspaceId: string;
   providerCustomerId?: string | null;
   subscriptions?: ProviderSubscription[];
+  hasNonOwnerMembers?: boolean;
+  desiredAdditionalSeats?: number;
   wrapStore?: (store: WorkspaceBillingStore) => WorkspaceBillingStore;
 }) {
   const workspaceId = options.workspaceId;
@@ -2107,12 +2120,13 @@ function checkoutWorld(options: {
   const baseStore = createInMemoryWorkspaceBillingStore([
     {
       workspaceId,
-      personal: true,
-      hasNonOwnerMembers: false,
+      personal: !options.hasNonOwnerMembers,
+      hasNonOwnerMembers: options.hasNonOwnerMembers ?? false,
       pricingTier: "free",
-      status: "active",
+      status: options.hasNonOwnerMembers ? "restricted" : "active",
       providerCustomerId: options.providerCustomerId ?? null,
       ownerUserId,
+      desiredAdditionalSeats: options.desiredAdditionalSeats ?? 0,
     },
   ]);
   const store = options.wrapStore?.(baseStore) ?? baseStore;
@@ -2166,9 +2180,23 @@ function checkoutWorld(options: {
     clock: { now: () => now },
     diagnostics: { record: () => undefined },
   });
+  // A zero lease reads the due time and leaves the account free to claim.
+  const dueAt = async () => (await store.claimAccount({ workspaceId, now, leaseMs: 0 }))!.dueAt;
   return {
     billing,
     provider,
+    dueAt,
+    now: () => now,
+    /** Runs every check that falls due up to `until`, as the scheduler does, and returns when each ran. */
+    runDueChecks: async (until: Date) => {
+      const ran: Date[] = [];
+      for (let due = await dueAt(); due <= until; due = await dueAt()) {
+        if (due > now) now = due;
+        await reconcileAccount(store, billing, workspaceId, now);
+        ran.push(now);
+      }
+      return ran;
+    },
     start: (
       clientIdempotencyKey: string,
       targetTier: PaidPricingTier = "pro",
@@ -2860,8 +2888,12 @@ describe("Workspace Billing deleted-owner cancellation", () => {
           ownership: { kind: "verified", workspaceId },
           subscriptions: [state.subscription],
         }),
-        retrievePlanChangeSubscription: async () => ({ id: "sub_deleted" }) as never,
-        cancelScheduledPlanChange: async () => {
+        // Stripe's adapter refuses this read while a payment is outstanding.
+        retrievePlanChangeSubscription: async () => {
+          throw new WorkspaceBillingError("plan_change_recovery_required");
+        },
+        cancelScheduledPlanChange: async (input) => {
+          expect(input).toEqual({ workspaceId, subscription: { id: "sub_deleted", customerId: "cus_deleted" } });
           state.released += 1;
           state.subscription = { ...state.subscription, planScheduleId: null, planChange: null };
         },
@@ -2933,5 +2965,196 @@ describe("Workspace Billing deleted-owner cancellation", () => {
     expect(w.state.released).toBe(1);
     expect(w.state.cancelKeys).toHaveLength(1);
     expect(result.view.cancelAtPeriodEnd).toBe(true);
+  });
+
+  test("an unpaid invoice does not keep a deleted owner's scheduled plan billing", async () => {
+    const w = world({ subscription: { status: "past_due", planScheduleId: "sub_sched_1" } });
+    const result = await w.billing.reconcileCurrentState(workspaceId);
+    expect(w.state.released).toBe(1);
+    expect(w.state.cancelKeys).toHaveLength(1);
+    expect(result.view).toMatchObject({ status: "payment_past_due", cancelAtPeriodEnd: true });
+  });
+});
+
+describe("Workspace Billing checks without a webhook", () => {
+  const now = new Date("2026-12-24T10:00:00.000Z");
+  const minutes = (value: number) => value * 60_000;
+  const day = 24 * 60 * 60_000;
+  const at = (ms: number) => new Date(now.getTime() + ms);
+  const settled = { now, health: "current" as const, changed: false, seatStillDue: false };
+
+  test("an open Checkout is checked again soon after it starts, even with the tab closed", async () => {
+    const world = checkoutWorld({ workspaceId: "workspace-checkout-poll" });
+    await world.runDueChecks(world.now());
+    const quiet = await world.dueAt();
+    expect(quiet.getTime() - world.now().getTime()).toBe(day);
+
+    await world.start("tab", "pro");
+    const started = world.now();
+    expect((await world.dueAt()).getTime() - started.getTime()).toBe(minutes(2));
+
+    // The owner pays and closes the tab; no webhook arrives.
+    world.updateSession("cs_1", { status: "complete", paymentStatus: "paid", url: null });
+    world.provider.subscriptions = [subscription({ id: "sub_paid", status: "active" })];
+    await world.runDueChecks(new Date(started.getTime() + minutes(2)));
+    expect(await world.billing.readBillingState("workspace-checkout-poll")).toMatchObject({ plan: "pro" });
+  });
+
+  test("checks of an abandoned Checkout back off and stop once it has expired", async () => {
+    const world = checkoutWorld({ workspaceId: "workspace-checkout-backoff" });
+    await world.runDueChecks(world.now());
+    await world.start("tab", "pro");
+    const started = world.now();
+    const expiresAt = world.provider.sessions.get("cs_1")!.expiresAt;
+
+    const beforeExpiry = await world.runDueChecks(expiresAt);
+    expect(beforeExpiry.map((ran) => (ran.getTime() - started.getTime()) / 60_000)).toEqual([2, 4, 8, 16]);
+    world.updateSession("cs_1", { status: "expired", url: null });
+    const afterExpiry = await world.runDueChecks(new Date(started.getTime() + day));
+    expect(afterExpiry).toEqual([new Date(expiresAt.getTime() + minutes(1))]);
+  });
+
+  test("starting a Checkout never postpones a check that is already due", async () => {
+    const world = checkoutWorld({ workspaceId: "workspace-checkout-due" });
+    const due = await world.dueAt();
+    await world.start("tab", "pro");
+    expect(await world.dueAt()).toEqual(due);
+  });
+
+  test("an upgrade awaiting payment is checked about thirty times until it expires", async () => {
+    const since = new Date("2026-10-26T10:00:00.000Z");
+    const until = new Date(since.getTime() + 23 * 60 * 60_000);
+    const world = checkoutWorld({
+      workspaceId: "workspace-upgrade-poll",
+      providerCustomerId: "cus_upgrade",
+      subscriptions: [subscription({
+        id: "sub_upgrade",
+        status: "active",
+        planChange: { state: "pending_payment", tier: "business", interval: "monthly", effectiveAt: null },
+        pendingPayment: { since, until },
+      })],
+    });
+
+    const ran = await world.runDueChecks(until);
+    expect((ran[1]!.getTime() - ran[0]!.getTime()) / 60_000).toBe(2);
+    const gaps = ran.slice(1).map((time, index) => time.getTime() - ran[index]!.getTime());
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(minutes(60));
+    expect(ran.length).toBeLessThanOrEqual(30);
+    expect(await world.dueAt()).toEqual(new Date(until.getTime() + minutes(1)));
+  });
+
+  test("the payment window is bounded by its end and never slows a faster check", () => {
+    const window = { since: at(-minutes(20)), until: at(minutes(5)) };
+    expect(nextVerifiedReconcileAt({ ...settled, awaitingPayment: window })).toEqual(at(minutes(6)));
+    expect(nextVerifiedReconcileAt({ ...settled, health: "activating", awaitingPayment: window })).toEqual(at(30_000));
+    // Nothing can be paid after the end, so the ordinary cadence returns.
+    expect(nextVerifiedReconcileAt({ ...settled, awaitingPayment: { since: at(-day), until: at(-minutes(2)) } })).toEqual(at(day));
+  });
+
+  test("a known plan end is checked a minute later for paid plans too", async () => {
+    const world = checkoutWorld({
+      workspaceId: "workspace-renewal",
+      providerCustomerId: "cus_renewal",
+      subscriptions: [subscription({ id: "sub_renewal", status: "active", currentPeriodEnd: new Date("2026-10-26T18:00:00.000Z") })],
+    });
+    await world.runDueChecks(new Date("2026-10-26T10:10:00.000Z"));
+    expect(await world.dueAt()).toEqual(new Date("2026-10-26T18:01:00.000Z"));
+
+    // The cancellation ran out: access ends now, not up to a day later.
+    world.provider.subscriptions = [subscription({ id: "sub_renewal", status: "canceled", currentPeriodEnd: new Date("2026-10-26T18:00:00.000Z") })];
+    await world.runDueChecks(new Date("2026-10-26T18:01:00.000Z"));
+    expect(await world.billing.readBillingState("workspace-renewal")).toMatchObject({ plan: "free", status: "canceled" });
+  });
+
+  test("a plan the provider has not rolled over yet is checked again shortly, for an hour", () => {
+    expect(nextVerifiedReconcileAt({ ...settled, endsAt: at(30_000) })).toEqual(at(90_000));
+    expect(nextVerifiedReconcileAt({ ...settled, endsAt: at(-minutes(1)) })).toEqual(at(minutes(5)));
+    expect(nextVerifiedReconcileAt({ ...settled, endsAt: at(-minutes(61)) })).toEqual(at(day));
+  });
+});
+
+describe("Workspace Billing subscription choice", () => {
+  const ended = subscription({ id: "sub_ended", status: "canceled" });
+
+  /** A Workspace whose stored canonical subscription is `sub_ended`. */
+  async function afterCancellation(workspaceId: string) {
+    const world = checkoutWorld({ workspaceId, providerCustomerId: `cus_${workspaceId}`, subscriptions: [ended] });
+    await world.billing.reconcileCurrentState(workspaceId);
+    return world;
+  }
+
+  test("an ended canonical subscription does not hide one that can still bill", async () => {
+    for (const status of ["unpaid", "paused", "incomplete"]) {
+      const workspaceId = `workspace-choice-${status}`;
+      const world = await afterCancellation(workspaceId);
+      world.provider.subscriptions = [ended, subscription({ id: "sub_billable", status })];
+      const { view } = await world.billing.reconcileCurrentState(workspaceId);
+      expect(view.actions).not.toContain("start_checkout");
+      expect(view.status).not.toBe("canceled");
+    }
+  });
+
+  test("the canonical subscription still wins among ended ones and among billable ones", async () => {
+    const world = await afterCancellation("workspace-choice-ended");
+    world.provider.subscriptions = [subscription({ id: "sub_other", status: "incomplete_expired" }), ended];
+    expect((await world.billing.reconcileCurrentState("workspace-choice-ended")).view.status).toBe("canceled");
+
+    world.provider.subscriptions = [subscription({ id: "sub_unpaid", status: "unpaid" })];
+    await world.billing.reconcileCurrentState("workspace-choice-ended");
+    world.provider.subscriptions = [subscription({ id: "sub_paused", status: "paused" }), subscription({ id: "sub_unpaid", status: "unpaid" })];
+    expect((await world.billing.reconcileCurrentState("workspace-choice-ended")).view.status).toBe("payment_failed");
+  });
+});
+
+describe("Workspace Billing cancelled team", () => {
+  function team(workspaceId: string, status: string) {
+    return checkoutWorld({
+      workspaceId,
+      providerCustomerId: `cus_${workspaceId}`,
+      hasNonOwnerMembers: true,
+      desiredAdditionalSeats: 2,
+      subscriptions: [subscription({ id: `sub_${workspaceId}`, status, items: [{ id: "si_base", priceId: "price_business_monthly", quantity: 1 }] })],
+    });
+  }
+
+  test("a team whose subscription verifiably ended can buy Business again", async () => {
+    for (const status of ["canceled", "incomplete_expired"]) {
+      const workspaceId = `workspace-team-${status}`;
+      const world = team(workspaceId, status);
+      const { view } = await world.billing.reconcileCurrentState(workspaceId);
+      expect(view).toMatchObject({ plan: "free", workspaceAccessStatus: "restricted", actions: ["start_checkout"], desiredAdditionalSeats: 2 });
+      expect(await world.start("business", "business")).toMatchObject({ kind: "checkout" });
+    }
+  });
+
+  test("a team whose subscription can still bill recovers it in the portal", async () => {
+    for (const status of ["unpaid", "paused"]) {
+      const workspaceId = `workspace-team-${status}`;
+      const { view } = await team(workspaceId, status).billing.reconcileCurrentState(workspaceId);
+      expect(view).toMatchObject({ plan: "free", workspaceAccessStatus: "restricted", actions: ["open_portal"] });
+    }
+  });
+
+  test("a plan without team members is refused before any provider call", async () => {
+    const workspaceId = "workspace-team-wrong-plan";
+    const world = team(workspaceId, "canceled");
+    await world.billing.reconcileCurrentState(workspaceId);
+    for (const tier of ["creator", "pro"] as const) {
+      await expect(world.start(`key-${tier}`, tier)).rejects.toMatchObject({ code: "checkout_requires_business", kind: "conflict" });
+    }
+    expect(world.provider.created).toHaveLength(0);
+    // The refusal took no Checkout slot.
+    expect(await world.start("business", "business")).toMatchObject({ kind: "checkout" });
+  });
+
+  test("a paid Business Checkout for the team shows activation, not another purchase", async () => {
+    const workspaceId = "workspace-team-activating";
+    const world = team(workspaceId, "canceled");
+    world.provider.subscriptions = [];
+    await world.billing.reconcileCurrentState(workspaceId);
+    await world.start("business", "business");
+    world.updateSession("cs_1", { status: "complete", paymentStatus: "paid", url: null });
+    const { view } = await world.billing.reconcileCurrentState(workspaceId);
+    expect(view).toMatchObject({ workspaceAccessStatus: "restricted", health: "activating", actions: [] });
   });
 });

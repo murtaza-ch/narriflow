@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { claimSurvivesQueueing, commandClaimId } from "./billing-reconciliation";
 import type { StoredPlanChangeQuote } from "./workspace-plan-change";
 import {
+  checkoutPayment,
+  nextPaymentCheckAt,
+  nextProviderChangeAt,
   nextVerifiedReconcileAt,
   preservesCheckoutPaymentOutcome,
   projectWorkspaceAccessStatus,
@@ -232,6 +235,10 @@ export function createInMemoryWorkspaceBillingStore(
       attempt.expiresAt = input.expiresAt;
       const row = rows.get(attempt.workspaceId);
       if (row) row.latestCheckoutSessionId = input.sessionId;
+      const state = runtime.get(attempt.workspaceId)!;
+      const firstCheck = nextPaymentCheckAt(input.now, checkoutPayment(input.expiresAt));
+      if (firstCheck && firstCheck < state.nextReconcileAt) state.nextReconcileAt = firstCheck;
+      queue(attempt.workspaceId, input.now);
     },
     async recordCheckoutState(input) {
       const attempt = [...checkoutAttempts.values()].find(
@@ -438,6 +445,7 @@ export function createInMemoryWorkspaceBillingStore(
         health: input.health,
         changed,
         seatStillDue: false,
+        awaitingPayment: input.awaitingPayment,
       });
       return next;
     },
@@ -505,7 +513,8 @@ export function createInMemoryWorkspaceBillingStore(
             !input.seatConvergenceFailed &&
             input.seat !== undefined &&
             runtimeState.seatRevision !== input.seat.revision,
-          endsAt: input.subscription.complimentary ? input.subscription.trialEnd : null,
+          endsAt: nextProviderChangeAt(input.subscription),
+          awaitingPayment: input.awaitingPayment,
         });
       }
       return next;

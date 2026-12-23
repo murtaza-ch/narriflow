@@ -19,6 +19,7 @@ import {
   PLAN_CATALOG,
   planHighlights,
   type BillingInterval,
+  type BillingPlanChange,
   type PaidPricingTier,
   type PlanChangeQuote,
   type WorkspaceBillingView,
@@ -33,6 +34,8 @@ import {
   billingStatusPresentation,
   canStartBillingCheckout,
   cancelConsequences,
+  checkoutSeatNote,
+  checkoutTiers,
   shouldFocusBillingStatus,
 } from "@/lib/billing-view-model";
 import {
@@ -114,7 +117,6 @@ export function BillingPlans({
     setSeenRequestedInterval(requestedInterval);
     if (requestedInterval) setInterval(requestedInterval);
   }
-  const leadTier = focusTier && availableTiers.includes(focusTier) ? focusTier : "pro";
   const [busy, setBusy] = useState<string | null>(null);
   const [quote, setQuote] = useState<PlanChangeQuote | null>(null);
   // What the Asset Library holds, read with a quote that lowers its caps; null when not read or when the read failed.
@@ -142,6 +144,8 @@ export function BillingPlans({
     isConfigured,
   });
   const mayChangePlan = canChangePaidPlan({ view, canManageBilling, isConfigured });
+  const tiers = mayStartCheckout ? checkoutTiers(view, availableTiers) : availableTiers;
+  const leadTier = focusTier && tiers.includes(focusTier) ? focusTier : tiers.includes("pro") ? "pro" : tiers[0];
 
   useEffect(() => setView(initialView), [initialView]);
 
@@ -247,7 +251,9 @@ export function BillingPlans({
         ? "This workspace already has a subscription. Manage it in the billing portal."
         : code === "checkout_in_progress"
           ? "A Checkout for a different plan is already open for this workspace. Finish it, or wait about 30 minutes for it to expire, then try again."
-          : "The billing action could not be opened. Try again.",
+          : code === "checkout_requires_business"
+            ? "This workspace has team members, so it needs the Business plan. Choose Business, or remove the members first."
+            : "The billing action could not be opened. Try again.",
     );
     Object.assign(actionError, { code });
     return actionError;
@@ -329,13 +335,16 @@ export function BillingPlans({
         plan_change_not_configured: "Plan changes are temporarily unavailable. Your current plan is unchanged.",
         plan_change_schedule_conflict: "This subscription has a scheduled change that needs support before it can be updated.",
         plan_change_quote_missing: "This quote is no longer available. Close it and review the plan again.",
+        plan_change_outdated: "Your plan change was updated after you opened this page, so nothing was removed. Check what is planned now, then try again if you need to.",
         billing_forbidden: "Only the workspace owner can change the subscription.",
       };
       const code = failureCode(error);
-      throw new Error(
+      const changeError = new Error(
         (code && messages[code]) ??
           "The plan change could not be completed. Refresh billing status and try again.",
       );
+      Object.assign(changeError, { code });
+      throw changeError;
     }
   }
 
@@ -398,21 +407,32 @@ export function BillingPlans({
     }
   }
 
-  async function keepCurrentPlan() {
+  /** The change on screen was replaced or removed elsewhere: show what is planned now. */
+  async function showCurrentPlanChange() {
+    try {
+      const result = await api.reconcile().catch(() => api.readState());
+      adoptView(result.view);
+    } catch {
+      // The message already tells the owner to check, and nothing was changed.
+    }
+  }
+
+  async function keepCurrentPlan(change: BillingPlanChange) {
     rememberActionOrigin();
     setBusy("cancel-change");
     setInlineError(null);
     setInlineNotice(null);
     try {
-      const pending = view.planChange?.state === "pending_payment";
-      await planChange(() => api.cancelPlanChange());
-      // The view may be stale (the upgrade could have been paid in another tab),
-      // so say what was asked and let the refreshed status show the outcome.
-      setInlineNotice(pending
+      // The API removes only the change named here, so a stale tab can never remove a newer one.
+      await planChange(() => api.cancelPlanChange(change));
+      // An unpaid upgrade could have been paid in another tab, so say what was
+      // asked and let the refreshed status show the outcome.
+      setInlineNotice(change.state === "pending_payment"
         ? "Keeping your current plan. Any unpaid upgrade is cancelled; the status above is up to date."
         : "The scheduled plan change was removed. Your current plan will continue.");
       await refreshAfterPlanChange();
     } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "plan_change_outdated") await showCurrentPlanChange();
       setInlineError(error instanceof Error ? error.message : "The scheduled change could not be removed.");
       restoreActionOriginAfterError();
     } finally {
@@ -461,6 +481,7 @@ export function BillingPlans({
 
   const primaryAction = canManageBilling ? status.primaryAction : null;
   const cancelNote = cancelConsequences(view);
+  const change = view.planChange;
 
   const pill = status.tone !== "neutral" ? STATUS_PILL[status.tone] : view.health === "current" ? { tone: "accent" as const, label: "Up to date" } : null;
 
@@ -533,29 +554,29 @@ export function BillingPlans({
         </SettingsCard>
       ) : null}
 
-      {view.planChange?.state === "scheduled" ? (
+      {change?.state === "scheduled" ? (
         <ChangeNotice
           icon={<CalendarClock size={16} />}
-          actions={canManageBilling ? <Button size="sm" variant="subtle" flexShrink={0} loading={busy === "cancel-change"} disabled={busy !== null} onClick={keepCurrentPlan}>Keep current plan</Button> : null}
+          actions={canManageBilling ? <Button size="sm" variant="subtle" flexShrink={0} loading={busy === "cancel-change"} disabled={busy !== null} onClick={() => keepCurrentPlan(change)}>Keep current plan</Button> : null}
         >
-          <Text fontSize="15px" fontWeight="500">Switching to {PLAN_CATALOG[view.planChange.tier].name}</Text>
+          <Text fontSize="15px" fontWeight="500">Switching to {PLAN_CATALOG[change.tier].name}</Text>
           <Text fontSize="13px" color="fg.muted" mt="1">
-            {view.planChange.effectiveAt ? `Your current plan stays active until ${formatBillingChangeDate(view.planChange.effectiveAt)} UTC.` : "Your current plan stays active until renewal."}
+            {change.effectiveAt ? `Your current plan stays active until ${formatBillingChangeDate(change.effectiveAt)} UTC.` : "Your current plan stays active until renewal."}
             {" "}To cancel your subscription in the billing portal, remove this scheduled change first.
           </Text>
         </ChangeNotice>
-      ) : view.planChange?.state === "pending_payment" ? (
+      ) : change?.state === "pending_payment" ? (
         <ChangeNotice
           icon={<Clock size={16} />}
           actions={canManageBilling ? (
             <Flex gap="2" flexShrink={0}>
-              <Button size="sm" variant="subtle" loading={busy === "cancel-change"} disabled={busy !== null} onClick={keepCurrentPlan}>Keep current plan</Button>
+              <Button size="sm" variant="subtle" loading={busy === "cancel-change"} disabled={busy !== null} onClick={() => keepCurrentPlan(change)}>Keep current plan</Button>
               <Button size="sm" variant="solid" loading={busy === "complete-payment"} disabled={busy !== null} onClick={completePlanChangePayment}>Complete payment</Button>
             </Flex>
           ) : null}
         >
           <Stack gap="1" role="status">
-            <Text fontSize="15px" fontWeight="500">Upgrade to {PLAN_CATALOG[view.planChange.tier].name} is awaiting payment</Text>
+            <Text fontSize="15px" fontWeight="500">Upgrade to {PLAN_CATALOG[change.tier].name} is awaiting payment</Text>
             <Text fontSize="13px" color="fg.muted">
               Your current plan stays active. {canManageBilling ? "Finish paying to switch now, or keep your current plan. Unpaid upgrades are cancelled automatically within a day." : "The workspace owner can finish the payment or keep the current plan."}
             </Text>
@@ -563,14 +584,14 @@ export function BillingPlans({
         </ChangeNotice>
       ) : null}
 
-      {mayStartCheckout || mayChangePlan ? (
+      {(mayStartCheckout || mayChangePlan) && tiers.length > 0 ? (
         <Stack id="plans" gap="4" scrollMarginTop="24px" pt="2">
           <Flex align="center" justify="space-between" gap="3" wrap="wrap">
             <Text as="h2" fontSize="15px" fontWeight="500">{mayStartCheckout ? "Choose a plan" : "Change plan"}</Text>
             <SegmentedControl size="sm" aria-label="Billing interval" items={[{ label: "Monthly", value: "monthly" }, { label: `Annual · save ${minimumAnnualSavingsPercent()}%+`, value: "annual" }]} value={interval} onValueChange={(value) => setInterval(value as BillingInterval)} />
           </Flex>
-          <Grid templateColumns={{ base: "1fr", md: `repeat(${Math.min(3, availableTiers.length)}, minmax(0, 1fr))` }} gap="3">
-            {availableTiers.map((tier) => {
+          <Grid templateColumns={{ base: "1fr", md: `repeat(${Math.min(3, Math.max(2, tiers.length))}, minmax(0, 1fr))` }} gap="3">
+            {tiers.map((tier) => {
               const info = PLAN_CATALOG[tier];
               const isCurrentPlan = !mayStartCheckout && tier === view.plan && interval === view.interval;
               // The workspace's own plan, on either interval.
@@ -579,6 +600,7 @@ export function BillingPlans({
                 interval === "annual" ? Math.round(info.annualPriceCents / 12) : info.monthlyPriceCents,
               );
               const highlighted = tier === focusTier;
+              const seatNote = mayStartCheckout ? checkoutSeatNote(view, tier, interval) : null;
               return (
                 <Stack
                   key={tier}
@@ -605,6 +627,7 @@ export function BillingPlans({
                     <Text fontSize="12px" color="fg.subtle" fontVariantNumeric="tabular-nums">
                       {interval === "annual" ? `${formatUsdCents(info.annualPriceCents)} billed yearly` : "Billed monthly"}
                     </Text>
+                    {seatNote ? <Text fontSize="12px" color="fg.muted" fontVariantNumeric="tabular-nums">{seatNote}</Text> : null}
                   </Stack>
                   <Stack as="ul" gap="2.5" listStyleType="none" flex="1">
                     {planHighlights(tier).map((highlight) => (
@@ -625,7 +648,7 @@ export function BillingPlans({
       ) : null}
 
       {!canManageBilling ? <Text fontSize="12px" color="fg.subtle">Only the workspace owner can change the subscription or payment method.</Text> : null}
-      {canManageBilling && !isConfigured ? <Text fontSize="12px" color="fg.subtle">Plan changes are temporarily unavailable. Try again later.</Text> : null}
+      {canManageBilling && (!isConfigured || (mayStartCheckout && tiers.length === 0)) ? <Text fontSize="12px" color="fg.subtle">Plan changes are temporarily unavailable. Try again later.</Text> : null}
       {inlineNotice ? <Text role="status" fontSize="13px" color="fg.muted">{inlineNotice}</Text> : null}
       {inlineError && !quote ? <Text role="alert" fontSize="12px" color="danger.fg" tabIndex={-1}>{inlineError}</Text> : null}
       <Dialog.Root open={quote !== null} onOpenChange={({ open }) => { if (!open && busy !== "confirm") setQuote(null); }} placement="center" closeOnEscape={busy !== "confirm"} closeOnInteractOutside={busy !== "confirm"} finalFocusEl={() => actionOriginRef.current}>

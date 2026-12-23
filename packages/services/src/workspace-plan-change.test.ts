@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
 import { createInMemoryWorkspaceBillingStore } from "./workspace-billing.memory-store-test-support";
 import { createBillingCatalog, createWorkspaceBillingModule, type WorkspaceBillingProvider } from "./workspace-billing.service";
-import type { PlanChangeSubscription } from "./workspace-plan-change";
+import type { BillingPlanChange, PlanChangeSubscription } from "./workspace-plan-change";
 import { createStripePlanChangeProvider, normalizeStripePlanChange } from "./workspace-plan-change-stripe";
 
 const catalog = createBillingCatalog({
@@ -18,11 +18,19 @@ function fixture(price = "pro_monthly", desiredAdditionalSeats = 0) {
   const now = { value: new Date("2026-10-27T12:00:00.000Z") };
   const source: PlanChangeSubscription = { id: "sub_current", customerId: "cus_workspace", status: "active", items: [{ id: "si_base", priceId: price, quantity: 1 }], periodStart: Date.parse("2026-10-01T00:00:00Z") / 1000, periodEnd: Date.parse("2026-11-01T00:00:00Z") / 1000, cancelAtPeriodEnd: false, pending: null, schedule: null };
   const store = createInMemoryWorkspaceBillingStore([{ workspaceId, ownerUserId: actorUserId, personal: true, hasNonOwnerMembers: desiredAdditionalSeats > 0, providerCustomerId: source.customerId, pricingTier: catalog.basePrice(price)!.tier, status: "active", desiredAdditionalSeats }]);
+  /** What the Stripe adapter reports for the change attached to the subscription. */
+  const observedChange = (): BillingPlanChange | null => {
+    const base = (source.pending ?? source.schedule)?.items.map((item) => catalog.basePrice(item.priceId)).find(Boolean);
+    if (!base) return null;
+    return source.pending
+      ? { state: "pending_payment", tier: base.tier, interval: base.interval, effectiveAt: null }
+      : { state: "scheduled", tier: base.tier, interval: base.interval, effectiveAt: new Date(source.schedule!.effectiveAt * 1000).toISOString() };
+  };
   let mutations = 0;
   let ownership: "verified" | "missing_metadata" = "verified";
   const provider: WorkspaceBillingProvider = {
     verifyDelivery: () => { throw new Error("unused"); },
-    retrieveCurrentState: async () => ({ customerId: source.customerId, ownership: ownership === "verified" ? { kind: "verified", workspaceId } : { kind: "missing_metadata" }, subscriptions: [{ id: source.id, status: source.status, items: source.items, createdAt: new Date(0), effectiveAt: now.value, currentPeriodEnd: new Date(source.periodEnd * 1000), trialEnd: null, cancelAtPeriodEnd: source.cancelAtPeriodEnd, planChange: source.pending ? { state: "pending_payment", tier: "business", interval: "monthly", effectiveAt: null } : null }] }),
+    retrieveCurrentState: async () => ({ customerId: source.customerId, ownership: ownership === "verified" ? { kind: "verified", workspaceId } : { kind: "missing_metadata" }, subscriptions: [{ id: source.id, status: source.status, items: source.items, createdAt: new Date(0), effectiveAt: now.value, currentPeriodEnd: new Date(source.periodEnd * 1000), trialEnd: null, cancelAtPeriodEnd: source.cancelAtPeriodEnd, planChange: observedChange() }] }),
     retrievePlanChangeSubscription: async () => structuredClone(source),
     previewPlanChange: async () => ({ amountDue: 745, currency: "usd" }),
     applyPlanChange: async (input) => {
@@ -46,6 +54,11 @@ function fixture(price = "pro_monthly", desiredAdditionalSeats = 0) {
     await worker.reconcileClaim(claim!);
   };
   return { workspaceId, actorUserId, now, source, store, provider, billing, module, reconcile, input, mutations: () => mutations, loseOwnership: () => { ownership = "missing_metadata"; } };
+}
+
+/** The scheduled change the billing screen shows for the fixture's period end. */
+function scheduled(tier: "creator" | "pro"): BillingPlanChange {
+  return { state: "scheduled", tier, interval: "monthly", effectiveAt: "2026-11-01T00:00:00.000Z" };
 }
 
 function scheduleRecoveryFixture() {
@@ -239,10 +252,44 @@ describe("Workspace plan changes", () => {
   test("keeping the current plan releases only the scheduled change", async () => {
     const f = fixture();
     f.source.schedule = { id: "sched_owned", owned: true, items: [{ priceId: "creator_monthly", quantity: 1 }], effectiveAt: f.source.periodEnd };
-    await f.billing.cancelScheduledPlanChange(f.input);
+    await f.reconcile();
+    await f.billing.cancelScheduledPlanChange({ ...f.input, change: scheduled("creator") });
     expect(f.source.schedule).toBeNull();
     expect(f.source.items[0]?.priceId).toBe("pro_monthly");
     expect(f.mutations()).toBe(0);
+  });
+
+  test("keeping the current plan from a stale tab never removes a newer change", async () => {
+    const f = fixture("business_monthly");
+    f.source.schedule = { id: "sched_newer", owned: true, items: [{ priceId: "creator_monthly", quantity: 1 }], effectiveAt: f.source.periodEnd };
+    await f.reconcile();
+    let providerCalls = 0;
+    const read = f.provider.retrieveCurrentState;
+    f.provider.retrieveCurrentState = async (customerId) => { providerCalls++; return read(customerId); };
+    for (const change of [
+      scheduled("pro"),
+      { ...scheduled("creator"), interval: "annual" as const },
+      { ...scheduled("creator"), effectiveAt: "2026-12-01T00:00:00.000Z" },
+      { ...scheduled("creator"), state: "pending_payment" as const, effectiveAt: null },
+    ]) {
+      await expect(f.billing.cancelScheduledPlanChange({ ...f.input, change })).rejects.toMatchObject({ code: "plan_change_outdated", kind: "conflict" });
+    }
+    expect(providerCalls).toBe(0);
+    expect(f.source.schedule?.id).toBe("sched_newer");
+    expect(await f.billing.cancelScheduledPlanChange({ ...f.input, change: scheduled("creator") })).toEqual({ kind: "unchanged", effectiveAt: null });
+    expect(f.source.schedule).toBeNull();
+  });
+
+  test("a change made since the last reconciliation is refused before anything is released", async () => {
+    const f = fixture("business_monthly");
+    f.source.schedule = { id: "sched_seen", owned: true, items: [{ priceId: "pro_monthly", quantity: 1 }], effectiveAt: f.source.periodEnd };
+    await f.reconcile();
+    f.source.schedule = { id: "sched_newer", owned: true, items: [{ priceId: "creator_monthly", quantity: 1 }], effectiveAt: f.source.periodEnd };
+    await expect(f.billing.cancelScheduledPlanChange({ ...f.input, change: scheduled("pro") })).rejects.toMatchObject({ code: "plan_change_outdated" });
+    expect(f.source.schedule?.id).toBe("sched_newer");
+    // Nothing left to undo is also news to the owner, for example an upgrade paid in another tab.
+    f.source.schedule = null;
+    await expect(f.billing.cancelScheduledPlanChange({ ...f.input, change: scheduled("pro") })).rejects.toMatchObject({ code: "plan_change_outdated" });
   });
 
   test("a new worker finishes an unbound schedule after the browser forgets its quote", async () => {
@@ -336,7 +383,10 @@ describe("Workspace plan changes", () => {
     expect(await f.billing.readPendingPlanChangePayment(f.input)).toEqual({ url: "https://invoice.stripe.com/i/test" });
     await expect(f.billing.readPendingPlanChangePayment({ ...f.input, actorUserId: randomUUID() })).rejects.toMatchObject({ code: "billing_forbidden" });
     // "Keep current plan" voids the pending invoice; the subscription keeps its paid plan.
-    expect(await f.billing.cancelScheduledPlanChange(f.input)).toEqual({ kind: "unchanged", effectiveAt: null });
+    await f.reconcile();
+    const change = (await f.billing.readBillingState(f.workspaceId)).planChange!;
+    expect(change).toEqual({ state: "pending_payment", tier: "business", interval: "monthly", effectiveAt: null });
+    expect(await f.billing.cancelScheduledPlanChange({ ...f.input, change })).toEqual({ kind: "unchanged", effectiveAt: null });
     expect(f.source.pending).toBeNull();
     expect(f.source.items[0]?.priceId).toBe("pro_monthly");
     expect(await f.billing.readPendingPlanChangePayment(f.input)).toEqual({ url: null });

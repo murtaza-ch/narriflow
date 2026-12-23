@@ -5,6 +5,8 @@ import {
   billingViewChangesEntitlements,
   canStartBillingCheckout,
   cancelConsequences,
+  checkoutSeatNote,
+  checkoutTiers,
   shouldFocusBillingStatus,
   shouldShowSeatSyncStatus,
   upgradeBillingMode,
@@ -102,7 +104,7 @@ describe("billing status presentation", () => {
       }),
     ).toMatchObject({
       headline: "Payment action required",
-      body: "We couldn't charge your card, so your workspace moved to Free on Sep 4, 2026 UTC. Projects from your paid plan expire on Oct 2, 2026 UTC. Subscribe again before then to keep them.",
+      body: "We couldn't charge your card, so your workspace moved to Free on Sep 4, 2026 UTC. Projects from your paid plan expire on Oct 2, 2026 UTC. Pay the unpaid invoice in the billing portal before then to keep them.",
       dateLabel: "Projects expire",
       dateValue: formatDateTime("2026-10-02T10:00:00.000Z"),
     });
@@ -118,7 +120,6 @@ describe("billing status presentation", () => {
       billingStatusPresentation({
         ...base,
         workspaceAccessStatus: "restricted",
-        plan: "free",
       }),
     ).toMatchObject({
       headline: "Workspace access is restricted",
@@ -130,6 +131,56 @@ describe("billing status presentation", () => {
       headline: "Billing needs attention",
       body: expect.not.stringContaining("conflict"),
     });
+  });
+
+  test("an unpaid or paused subscription on Free names the payment and opens the portal", () => {
+    const owed = { ...base, plan: "free" as const, renewalOrEndAt: null };
+    expect(billingStatusPresentation({ ...owed, status: "payment_failed" })).toMatchObject({
+      headline: "Payment needed",
+      body: "We couldn't charge your card, so this workspace is on the Free plan. Open the billing portal to pay the unpaid invoice.",
+      primaryAction: "open_portal",
+      tone: "warning",
+    });
+    expect(billingStatusPresentation({ ...owed, status: "paused" })).toMatchObject({
+      headline: "Subscription paused",
+      body: "Your subscription is paused, so this workspace is on the Free plan. Open the billing portal to check your payment method.",
+      primaryAction: "open_portal",
+      tone: "warning",
+    });
+    // A Checkout that failed left no subscription behind, so there is nothing to pay in the portal.
+    expect(billingStatusPresentation({ ...owed, status: "payment_failed", actions: ["start_checkout"] })).toMatchObject({
+      headline: "Checkout was not completed",
+      primaryAction: null,
+    });
+  });
+
+  test("a restricted team is told what really restores it", () => {
+    const team = { ...base, plan: "free" as const, workspaceAccessStatus: "restricted" as const, renewalOrEndAt: null };
+    expect(billingStatusPresentation({ ...team, status: "canceled", actions: ["start_checkout"] })).toMatchObject({
+      headline: "Workspace access is restricted",
+      body: "The Free plan doesn't include team members. Subscribe to Business or remove the members to keep working. You can still view and download everything.",
+      primaryAction: null,
+    });
+    for (const [status, health] of [["payment_failed", "current"], ["payment_past_due", "payment_action_required"]] as const) {
+      expect(billingStatusPresentation({ ...team, status, health })).toMatchObject({
+        body: "We couldn't charge your card, so this workspace is on the Free plan, which doesn't include team members. Open the billing portal to pay the unpaid invoice, or remove the members. You can still view and download everything.",
+        primaryAction: "open_portal",
+      });
+    }
+    // Business was just bought: nothing more to do, and no reason to pay again.
+    expect(billingStatusPresentation({ ...team, health: "activating", actions: [] }).headline).toBe("Activating your plan");
+  });
+
+  test("a restricted team is offered Business only, with its paid seats named", () => {
+    const tiers = ["creator", "pro", "business"] as const;
+    const free = { ...base, plan: "free" as const, actions: ["start_checkout" as const] };
+    const team = { ...free, workspaceAccessStatus: "restricted" as const, desiredAdditionalSeats: 2 };
+    expect(checkoutTiers(free, [...tiers])).toEqual([...tiers]);
+    expect(checkoutTiers(team, [...tiers])).toEqual(["business"]);
+    expect(checkoutSeatNote(team, "business", "monthly")).toBe("Plus 2 paid seats for your admins and editors: $10 a month. They are added to your subscription after checkout.");
+    expect(checkoutSeatNote({ ...team, desiredAdditionalSeats: 1 }, "business", "annual")).toBe("Plus 1 paid seat for your admins and editors: $60 a year. It is added to your subscription after checkout.");
+    expect(checkoutSeatNote(team, "pro", "monthly")).toBeNull();
+    expect(checkoutSeatNote(free, "business", "monthly")).toBeNull();
   });
 
   test("a free plan ends on a date, and offers nothing to reverse or repair", () => {
@@ -196,6 +247,8 @@ describe("upgradeBillingMode", () => {
     expect(upgradeBillingMode({ ...base, plan: "free", workspaceAccessStatus: "restricted" })).toBe("billing");
     expect(upgradeBillingMode({ ...base, health: "attention_required", actions: ["open_portal", "contact_support"] })).toBe("billing");
     expect(upgradeBillingMode({ ...base, plan: "free" })).toBe("billing");
+    // The prompt offers every plan, and only Business works for a team.
+    expect(upgradeBillingMode({ ...base, plan: "free", workspaceAccessStatus: "restricted", actions: ["start_checkout"] })).toBe("billing");
     expect(upgradeBillingMode({ ...base, health: "activating", actions: [] })).toBe("billing");
   });
 });

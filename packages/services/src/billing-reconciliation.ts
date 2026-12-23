@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient, WorkspaceBillingAccount } from "@prisma/client";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
+import { appendExecutionDispatch, executionDispatchIdentity, readExecutionDispatch } from "./execution-dispatch";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { readExecutionAdmission } from "./execution-admission";
 import { lockWorkspaceUsage } from "./processing-usage";
@@ -8,6 +8,13 @@ import { sha256Hex } from "./execution-hash";
 
 type Tx = Prisma.TransactionClient;
 export interface BillingReconciliationClaim { workspaceId: string; attemptId: string; attemptCount: number; dueAt: Date }
+
+/** A lease must outlive one slow provider call, so the catalogue and this driver
+ * share one range: a shorter lease would pass start-up and then stop every
+ * background check. */
+export const BILLING_LEASE_MIN_MS = 30_000;
+export const BILLING_LEASE_MAX_MS = 300_000;
+
 type Result = { kind: "complete" | "superseded" } | { kind: "sleep" | "wait"; dueAt: Date };
 async function inputHash(row: WorkspaceBillingAccount): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(["billing-reconciliation-v1", row.workspaceId,
@@ -15,11 +22,22 @@ async function inputHash(row: WorkspaceBillingAccount): Promise<string> {
     row.providerCustomerId, row.canonicalSubscriptionId, row.seatRevision]));
   return await sha256Hex(bytes);
 }
+/** The one registration a generation owns; its lease watchdogs carry a deadline as well. */
+function registration(row: WorkspaceBillingAccount) {
+  return { deploymentEpoch: row.reconciliationEpoch, generation: row.reconciliationGeneration,
+    kind: "operation_driver" as const, subject: { kind: "workspace_billing" as const, id: row.workspaceId } };
+}
 async function append(tx: Tx, row: WorkspaceBillingAccount) {
-  const record = await appendExecutionDispatch(tx, { deploymentEpoch: row.reconciliationEpoch, generation: row.reconciliationGeneration,
-    kind: "operation_driver", subject: { kind: "workspace_billing", id: row.workspaceId }, inputHash: await inputHash(row), dueAt: row.nextReconcileAt });
+  const record = await appendExecutionDispatch(tx, { ...registration(row), inputHash: await inputHash(row), dueAt: row.nextReconcileAt });
   collectExecutionDispatch(tx, record.reference.dispatchId);
   return record.reference;
+}
+/** Whether this generation is already registered for facts the account no longer
+ * holds. The identity package changes them and cannot queue. Caller holds the account row. */
+async function registeredForOtherFacts(tx: Tx, row: WorkspaceBillingAccount): Promise<boolean> {
+  const { deliveryKey } = await executionDispatchIdentity(registration(row));
+  const [registered] = await tx.$queryRaw<Array<{ inputHash: string }>>`SELECT "inputHash" FROM "ExecutionDispatch" WHERE "deliveryKey" = ${deliveryKey}`;
+  return registered !== undefined && registered.inputHash !== await inputHash(row);
 }
 
 /** A command's claim is a version 8 UUID, so queueing can tell it from a reconcile's. */
@@ -50,14 +68,17 @@ async function bindBillingReconciliation(tx: Tx, workspaceId: string) {
 export async function queueBillingReconciliation(tx: Tx, workspaceId: string): Promise<ExecutionDispatchReference> {
   return append(tx, await bindBillingReconciliation(tx,workspaceId));
 }
-/** A receipt retry repairs registration without admitting a new generation. */
+/** A receipt retry repairs registration without admitting a new generation, unless
+ * the account changed since that generation was registered. A registration is
+ * immutable, so appending it again would conflict and roll back the caller's whole
+ * recovery page; the changed facts get the next generation instead. */
 export async function recoverBillingReconciliation(tx: Tx, workspaceId: string, options?: { deferDispatch: true }): Promise<ExecutionDispatchReference | null> {
   if (options?.deferDispatch && (await readExecutionAdmission(tx)).admissionOpen) throw Error("billing_restore_requires_closed_admission");
   await tx.$queryRaw`SELECT "id" FROM "WorkspaceBillingAccount" WHERE "workspaceId"=${workspaceId}::uuid FOR UPDATE`;
   let row = await tx.workspaceBillingAccount.findUnique({ where: { workspaceId } });
   if (!row) return null;
   const { epoch } = await tx.executionEpoch.findUniqueOrThrow({ where: { id: 1 } });
-  if (row.reconciliationGeneration === 0 || row.reconciliationEpoch !== epoch) row = await bindBillingReconciliation(tx,workspaceId);
+  if (row.reconciliationGeneration === 0 || row.reconciliationEpoch !== epoch || await registeredForOtherFacts(tx,row)) row = await bindBillingReconciliation(tx,workspaceId);
   return options?.deferDispatch ? null : append(tx,row);
 }
 
@@ -76,7 +97,7 @@ export function createBillingReconciliation(options: {
   register(ids: readonly string[]): Promise<void>;
   reconcile(claim: BillingReconciliationClaim): Promise<void>;
 }) {
-  if (!Number.isSafeInteger(options.leaseMs) || options.leaseMs < 30_000 || options.leaseMs > 300_000) throw new Error("billing_lease_invalid");
+  if (!Number.isSafeInteger(options.leaseMs) || options.leaseMs < BILLING_LEASE_MIN_MS || options.leaseMs > BILLING_LEASE_MAX_MS) throw new Error("billing_lease_invalid");
   const db = options.database;
   return { async run(value: ExecutionDispatchReference): Promise<Result> {
     const reference = executionDispatchReferenceSchema.parse(value);
@@ -112,8 +133,9 @@ export function createBillingReconciliation(options: {
         if (!row || row.reconciliationEpoch !== epoch || row.reconciliationGeneration < reference.generation) return null;
         return recoverBillingReconciliation(tx,reference.subject.id);
       });
-      // A late receipt may repair the current accepted due fact, but cannot
-      // grant another provider claim or change its immutable registration.
+      // A late receipt may register the current due fact, under a new generation
+      // when that fact changed, but cannot grant another provider claim or change
+      // an immutable registration.
       if (current) await options.register([current.dispatchId]);
       return prepared;
     }

@@ -7,6 +7,7 @@ export {
   checkoutReturnRequestSchema,
 } from "../pricing";
 export {
+  planChangeCancelRequestSchema,
   planChangeConfirmRequestSchema,
   planChangePreviewRequestSchema,
   planChangeQuoteSchema,

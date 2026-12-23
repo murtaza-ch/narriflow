@@ -10,6 +10,7 @@ import {
 import { workspaceBillingViewSchema } from "@narriflow/validators";
 import type {
   BillingInterval,
+  BillingPlanChange,
   PaidPricingTier,
   PlanChangeQuote,
   PlanChangeResult,
@@ -45,7 +46,8 @@ export interface BillingActions {
     interval: BillingInterval;
   }): Promise<PlanChangeQuote>;
   confirmPlanChange(quoteId: string): Promise<PlanChangeResult>;
-  cancelPlanChange(): Promise<PlanChangeResult>;
+  /** Undoes the change the owner saw. `plan_change_outdated` means the plan now has another one, or none. */
+  cancelPlanChange(change: BillingPlanChange): Promise<PlanChangeResult>;
   /** The hosted invoice URL of an upgrade awaiting payment, or null when none is. */
   pendingPaymentUrl(): Promise<string | null>;
   /** Re-reads the provider-verified state. `unresolved` still carries the last known view. */
@@ -93,8 +95,8 @@ export function createBillingActions(
       const response = await planChange.confirm.$post({ json: { quoteId } });
       return planChangeResultSchema.parse(await response.json());
     },
-    async cancelPlanChange() {
-      const response = await planChange.cancel.$post();
+    async cancelPlanChange(change) {
+      const response = await planChange.cancel.$post({ json: { change } });
       return planChangeResultSchema.parse(await response.json());
     },
     async pendingPaymentUrl() {

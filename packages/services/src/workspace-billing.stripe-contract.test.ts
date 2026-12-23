@@ -100,6 +100,7 @@ describe("Workspace Billing Stripe adapter contracts", () => {
       ended_at: status === "canceled" ? 1_788_000_000 : null,
       canceled_at: status === "canceled" ? 1_788_000_000 : null,
       cancel_at_period_end: false,
+      pending_update: status === "active" ? { expires_at: 1_787_982_800, subscription_items: null } : null,
     }));
     let pages = 0;
     const fakeStripe = {
@@ -149,6 +150,10 @@ describe("Workspace Billing Stripe adapter contracts", () => {
     expect(current.ownership).toEqual({ kind: "verified", workspaceId });
     expect(current.subscriptions.map((subscription) => subscription.status))
       .toEqual(statuses);
+    // Only a subscription with a pending upgrade is watched for its payment.
+    expect(current.subscriptions.filter((subscription) => subscription.pendingPayment)).toMatchObject([
+      { id: "sub_active", pendingPayment: { since: new Date(1_787_900_000_000), until: new Date(1_787_982_800_000) } },
+    ]);
   }));
 
   test("reports Stripe's deletion marker as a typed state without listing subscriptions", bindServiceTestEnvironment(async () => {

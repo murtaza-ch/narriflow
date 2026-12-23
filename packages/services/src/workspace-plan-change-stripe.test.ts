@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type Stripe from "stripe";
 import { createBillingCatalog } from "./workspace-billing.service";
-import { createStripePlanChangeProvider, normalizeStripePlanChange } from "./workspace-plan-change-stripe";
+import { createStripePlanChangeProvider, normalizeStripePlanChange, pendingUpdatePayment } from "./workspace-plan-change-stripe";
 import type { PlanChangeItem } from "./workspace-plan-change";
 
 const catalog = createBillingCatalog({
@@ -273,6 +273,34 @@ describe("Stripe plan change contracts", () => {
     expect(value.state.subscription.status).toBe("active");
     await value.provider.cancelScheduledPlanChange!({ workspaceId, subscription });
     expect(value.calls.filter((call) => call.method === "schedule_release")).toHaveLength(1);
+  });
+
+  test("a past-due subscription still gives up its owned schedule, and never a foreign one", async () => {
+    const value = fixture();
+    value.state.subscription.status = "past_due";
+    value.state.subscription.latest_invoice = { id: "renewal", status: "open", hosted_invoice_url: "https://invoice.stripe.com/renewal" } as unknown as Stripe.Invoice;
+    value.state.subscription.schedule = schedule();
+    const subscription = { id: "subscription", customerId: "customer" };
+    // An unpaid invoice refuses a plan change, but must not refuse the release.
+    await expect(value.provider.retrievePlanChangeSubscription!("subscription")).rejects.toMatchObject({ code: "plan_change_recovery_required" });
+    await value.provider.cancelScheduledPlanChange!({ workspaceId, subscription });
+    expect(value.state.subscription.schedule).toBeNull();
+
+    value.state.subscription.schedule = { ...schedule(), metadata: { app: "someone_else" } } as unknown as Stripe.SubscriptionSchedule;
+    await expect(value.provider.cancelScheduledPlanChange!({ workspaceId, subscription })).rejects.toMatchObject({ code: "plan_change_schedule_conflict" });
+    await expect(value.provider.cancelScheduledPlanChange!({ workspaceId, subscription: { ...subscription, customerId: "other" } })).rejects.toMatchObject({ code: "plan_change_conflict" });
+    expect(value.calls.filter((call) => call.method === "schedule_release")).toHaveLength(1);
+  });
+
+  test("an upgrade's payment runs from its invoice to the pending update's expiry", () => {
+    const pending = raw();
+    expect(pendingUpdatePayment(pending)).toBeNull();
+    pending.pending_update = { expires_at: start + 23 * 3600 } as Stripe.Subscription.PendingUpdate;
+    pending.latest_invoice = { id: "upgrade", created: start + 60, billing_reason: "subscription_update" } as unknown as Stripe.Invoice;
+    expect(pendingUpdatePayment(pending)).toEqual({ since: new Date((start + 60) * 1000), until: new Date((start + 23 * 3600) * 1000) });
+    // A renewal invoice says nothing about when the upgrade started.
+    pending.latest_invoice = { id: "renewal", created: start - 86400, billing_reason: "subscription_cycle" } as unknown as Stripe.Invoice;
+    expect(pendingUpdatePayment(pending)?.since).toEqual(new Date(start * 1000));
   });
 
   test("seat sync updates current and future Business intervals without resurrecting removed seats", async () => {

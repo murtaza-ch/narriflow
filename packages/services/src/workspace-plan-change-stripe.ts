@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type Stripe from "stripe";
 import type { BillingPlanChange } from "@narriflow/validators";
-import { WorkspaceBillingError, type BillingCatalog } from "./workspace-billing.service";
+import { WorkspaceBillingError, type AwaitingPayment, type BillingCatalog } from "./workspace-billing.service";
 import type { PlanChangeItem, PlanChangeSubscription, WorkspacePlanChangeProvider } from "./workspace-plan-change";
 
 type Phase = Stripe.SubscriptionSchedule.Phase;
@@ -232,6 +232,17 @@ function updateItems(source: PlanChangeItem[], target: PlanChangeItem[], catalog
 function pendingUpdateInvoice(subscription: Stripe.Subscription): Stripe.Invoice | null {
   const invoice = subscription.latest_invoice;
   return invoice && typeof invoice !== "string" && invoice.billing_reason === "subscription_update" ? invoice : null;
+}
+
+/** Stripe discards an unpaid pending update at most this long after it was made. */
+const PENDING_UPDATE_LIFETIME_SECONDS = 23 * 60 * 60;
+
+/** How long the payment of a pending upgrade stays open, or null when none is pending. */
+export function pendingUpdatePayment(subscription: Stripe.Subscription): AwaitingPayment | null {
+  if (!subscription.pending_update) return null;
+  const until = subscription.pending_update.expires_at;
+  const since = pendingUpdateInvoice(subscription)?.created ?? until - PENDING_UPDATE_LIFETIME_SECONDS;
+  return { since: new Date(since * 1_000), until: new Date(until * 1_000) };
 }
 
 function pendingResult(subscription: Stripe.Subscription) {

@@ -5,9 +5,10 @@ import { randomUUID } from "node:crypto";
 import { logFailure } from "./log-failure";
 import { clearWorkspaceWatermarks } from "./watermark-clearance-runtime";
 import Stripe from "stripe";
-import { createStripePlanChangeProvider, normalizeStripePlanChange } from "./workspace-plan-change-stripe";
+import { createStripePlanChangeProvider, normalizeStripePlanChange, pendingUpdatePayment } from "./workspace-plan-change-stripe";
 import {
   type BillingInterval,
+  type BillingPlanChange,
   type PaidPricingTier,
 } from "@narriflow/validators";
 import {
@@ -51,6 +52,7 @@ const billingFailureCatalog = {
   checkout_in_progress: "conflict",
   checkout_not_configured: "unavailable",
   checkout_payment_collection_unbounded: "unavailable",
+  checkout_requires_business: "conflict",
   checkout_session_conflict: "conflict",
   customer_collection_unbounded: "unavailable",
   customer_identity_conflict: "conflict",
@@ -69,6 +71,7 @@ const billingFailureCatalog = {
   plan_change_not_configured: "unavailable",
   plan_change_schedule_conflict: "conflict",
   plan_change_busy: "conflict",
+  plan_change_outdated: "conflict",
   plan_change_quote_missing: "missing",
   plan_change_quote_expired: "conflict",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
@@ -89,6 +92,7 @@ const billingSafeMessages: Record<BillingErrorCode, string> = {
   checkout_in_progress: "Another Checkout for this workspace is already in progress",
   checkout_not_configured: "Billing is temporarily unavailable",
   checkout_payment_collection_unbounded: "Billing is temporarily unavailable",
+  checkout_requires_business: "This workspace has team members, so it needs the Business plan. Choose Business, or remove the members first",
   checkout_session_conflict: "Checkout ownership could not be verified. Contact support",
   customer_collection_unbounded: "Billing is temporarily unavailable",
   customer_identity_conflict: "The billing account needs support before it can be changed",
@@ -107,6 +111,7 @@ const billingSafeMessages: Record<BillingErrorCode, string> = {
   plan_change_not_configured: "Plan changes are temporarily unavailable",
   plan_change_schedule_conflict: "This subscription schedule needs support before it can be changed",
   plan_change_busy: "Billing is updating. Try again in a moment",
+  plan_change_outdated: "Your plan change is different now. Check what is planned, then try again",
   plan_change_quote_missing: "This plan-change quote could not be found",
   plan_change_quote_expired: "This quote expired. Review a fresh quote before continuing",
 };
@@ -336,6 +341,7 @@ export class BillingService {
       cancelAtPeriodEnd: subscription.cancel_at_period_end || (typeof subscription.cancel_at === "number" && periodEnds.length > 0 && subscription.cancel_at <= Math.min(...periodEnds)),
       complimentary: subscription.metadata.complimentary === "true" && subscription.status === "trialing",
       planChange: this.catalog ? normalizeStripePlanChange(subscription, this.catalog) : null,
+      pendingPayment: pendingUpdatePayment(subscription),
       planScheduleId: typeof subscription.schedule === "object" && subscription.schedule?.metadata?.app === "narriflow" && subscription.schedule.metadata.workspaceId === subscription.metadata.workspaceId ? subscription.schedule.id : null,
     };
   }
@@ -1010,8 +1016,8 @@ export class BillingService {
     return this.callWorkspaceBilling(() => this.workspaceBillingModule().confirmPlanChange({ workspaceId: input.workspaceId, actorUserId: input.userId, quoteId: input.quoteId }));
   }
 
-  cancelScheduledPlanChange(input: { userId: string; workspaceId: string }) {
-    return this.callWorkspaceBilling(() => this.workspaceBillingModule().cancelScheduledPlanChange({ workspaceId: input.workspaceId, actorUserId: input.userId }));
+  cancelScheduledPlanChange(input: { userId: string; workspaceId: string; change: BillingPlanChange }) {
+    return this.callWorkspaceBilling(() => this.workspaceBillingModule().cancelScheduledPlanChange({ workspaceId: input.workspaceId, actorUserId: input.userId, change: input.change }));
   }
 
   readPendingPlanChangePayment(input: { userId: string; workspaceId: string }) {
