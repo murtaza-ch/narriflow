@@ -8,7 +8,7 @@ import {
   type ClerkUserDirectory,
 } from "@narriflow/auth";
 import { getPrismaClient } from "@narriflow/db/client";
-import { mailerConfig, relayClerkEmail } from "@narriflow/email";
+import { mailerConfig, relayClerkEmail, subscribeToUpdates } from "@narriflow/email";
 import type { ExecutionDispatchRecord } from "@narriflow/services/execution-dispatch";
 import { appendProgressRevocation, deliverProgressAfterCommit } from "@narriflow/services/progress-outbox";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
@@ -32,9 +32,15 @@ export function createClerkWebhookDependencies(
     verify: verifyClerkWebhook,
     claimDelivery: claimWebhookDelivery,
     recordDeliveryLog: recordWebhookDeliveryLog,
-    syncUser: async (payload) => {
+    syncUser: async (payload, created) => {
       try {
         await syncClerkUserPayload(payload, options.clerkClient);
+        const address = created && updatesAddress(payload);
+        if (address) {
+          const env = readServiceEnvironment();
+          if (!env.RESEND_UPDATES_SEGMENT_ID || !env.RESEND_API_KEY) throw new Error("updates_not_configured");
+          await subscribeToUpdates(address, env.RESEND_API_KEY, env.RESEND_UPDATES_SEGMENT_ID);
+        }
       } catch (error) {
         // A create/update that arrives after the identity's deletion is stale;
         // acknowledge it so Clerk stops redelivering.
@@ -60,4 +66,12 @@ export function createClerkWebhookDependencies(
     relayEmail: (payload, deliveryId) =>
       relayClerkEmail(payload, { ...mailerConfig(readServiceEnvironment()), idempotencyKey: `clerk-email/${deliveryId}` }),
   };
+}
+
+export function updatesAddress(payload: Record<string, unknown>): string | undefined {
+  const metadata = payload.unsafe_metadata;
+  if (!metadata || typeof metadata !== "object" || !("productUpdates" in metadata) || metadata.productUpdates !== true) return;
+  if (typeof payload.primary_email_address_id !== "string" || !Array.isArray(payload.email_addresses)) return;
+  const primary = payload.email_addresses.find((entry) => entry?.id === payload.primary_email_address_id);
+  if (primary?.verification?.status === "verified" && typeof primary.email_address === "string") return primary.email_address;
 }

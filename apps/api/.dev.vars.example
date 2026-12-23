@@ -89,7 +89,8 @@ ZOOM_WEBHOOK_SECRET_TOKEN=
 REVIEW_ACCESS_SECRET=
 REVIEW_SESSION_SECRET=
 RESEND_API_KEY=
-NARRIFLOW_EMAIL_FROM=
+NARRIFLOW_EMAIL_FROM="Narriflow <notifications@narriflow.ai>"
+RESEND_UPDATES_SEGMENT_ID=
 
 # --- Analysis and media (optional; a missing provider degrades to its typed refusal) ---
 OPENAI_API_KEY=

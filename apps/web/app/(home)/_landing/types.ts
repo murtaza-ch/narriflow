@@ -58,7 +58,7 @@ export type ExportFacts = {
 
 export type FaqItem = (typeof FAQS)[number];
 
-/** A plan card, computed on the server from PLAN_CATALOG exactly as the old `_components/pricing.tsx` does. */
+/** A plan card, computed on the server from PLAN_CATALOG. */
 export type LandingPlan = {
   tier: PricingTier;
   name: string;

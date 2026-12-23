@@ -6,7 +6,7 @@ import "../_components/landing.css";
 import "./_components/blog.css";
 
 /**
- * The blog wears the homepage's header, footer, fonts and paper. It stays light
+ * The blog has its own header, footer, fonts and paper. It stays light
  * whatever the app's colour mode: `chakra-theme light` pins the reused docs
  * components to their light tokens.
  */
