@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,8 @@ import { clipPreparationEngineHash } from "@narriflow/services/clip-preparation-
 import { parseClipLayoutEvidence } from "@narriflow/validators";
 import { renderExecutionInputSchema } from "@narriflow/validators/render-execution";
 import documents from "./__fixtures__/render-golden/documents.json";
+import { renderGroup as runRenderGroup } from "./render-group";
+import { renderControlPorts } from "./render-group-cli";
 
 /** The renderer's frozen clip view, captured where `renderGroup` hands it to the render attempt. */
 let captured: { state: { getFrozenRenderingStateForWorkSet(projectId: string, runId: string, ids: string[]): Promise<{ pendingRenders: Array<{ clip: { layoutEvidence: unknown } }> }> } } | null = null;
@@ -16,14 +18,11 @@ let captured: { state: { getFrozenRenderingStateForWorkSet(projectId: string, ru
 type WorkerExecute = (request: { command: string; args: string[]; signal: AbortSignal; deadlineMs: number; onStdout?(chunk: Buffer): void }) => Promise<unknown>;
 let adapters: { workerProcess: { execute: WorkerExecute } } | null = null;
 let context: { reportProgress(percent: number): Promise<void> } | null = null;
-mock.module("./tasks/clip-render-attempt-runtime", () => ({
-  createClipRenderAttempt: (options: { ports: typeof captured; adapters: typeof adapters }) => {
-    captured = options.ports; adapters = options.adapters;
-    return { execute: async (_attempt: unknown, value: typeof context) => { context = value; return {}; } };
-  },
-}));
-const { renderGroup } = await import("./render-group");
-const { renderControlPorts } = await import("./render-group-cli");
+const createAttempt = ((options: { ports: typeof captured; adapters: typeof adapters }) => {
+  captured = options.ports; adapters = options.adapters;
+  return { execute: async (_attempt: unknown, value: typeof context) => { context = value; return {}; } };
+}) as unknown as NonNullable<Parameters<typeof runRenderGroup>[0]["createAttempt"]>;
+const renderGroup = (options: Parameters<typeof runRenderGroup>[0]) => runRenderGroup({ ...options, createAttempt });
 afterEach(() => { setSystemTime(); });
 
 async function fixtureInput() {

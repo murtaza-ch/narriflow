@@ -23,7 +23,9 @@ export interface RenderInvocationPorts {
 }
 
 /** The existing renderer gets a frozen read view and real signed publication ports. */
-export async function renderGroup(options: { input: RenderExecutionInput; attemptToken: string; work: string; signal: AbortSignal; ports: RenderInvocationPorts }) {
+export async function renderGroup(options: { input: RenderExecutionInput; attemptToken: string; work: string; signal: AbortSignal; ports: RenderInvocationPorts;
+  /** The renderer; a test passes its own. */
+  createAttempt?: typeof createClipRenderAttempt }) {
   const input = renderExecutionInputSchema.parse(options.input);
   await encodeRenderExecutionInput(input);
   const source = input.preparation.source, doc = input.edit.document;
@@ -98,7 +100,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
   const worker = createWorkerProcessModule({ scratchRoot: options.work });
   const config = parseRenderConfig({});
   let errorLines = 0, validationLines = 0;
-  const renderer = createClipRenderAttempt({ run: { id: attempt.workflowRunId, projectId: attempt.projectId }, config, ports,
+  const renderer = (options.createAttempt ?? createClipRenderAttempt)({ run: { id: attempt.workflowRunId, projectId: attempt.projectId }, config, ports,
     lifecycle: { beginRenderGroup: async () => ({ variantIds: options.ports.renderIds }), startExecution: async () => { await request({ operation: "authority" }); },
       finishRenderGroup: async () => renderGroupOutcomeSchema.parse(await request({ operation: "finish" })) },
     adapters: { diagnose: event => {
