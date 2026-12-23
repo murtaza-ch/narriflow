@@ -408,6 +408,7 @@ suite("Native Dubbing execution", () => {
         expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "settled", debitSeconds: 300 });
         expect(await send(command, signed)).toEqual({ disposition: "committed", artifactId: final.artifactId });
         expect(await db.workflowEvent.count({ where: { workflowRunId: f.run.id, status: "completed" } })).toBe(1);
+        expect(await db.projectAnalyticsEvent.count({ where: { clipId: f.dub.clipId, type: "dub_completed" } })).toBe(1);
         continue;
       }
       if (mode === "release") await send({ action: "release", fence, reason: "shutdown" });

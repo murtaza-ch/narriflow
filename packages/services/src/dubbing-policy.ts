@@ -26,6 +26,11 @@ export async function dubVoiceSubjectHash({ segments, editedDurationSec, sourceL
   return await sha256Hex(canonicalDubbingJson({ version: 1, kind: "dub_voice", segments, editedDurationSec, sourceLanguageCode, targetLanguageCode, voice, model }));
 }
 
+/** The Project Analytics row of a finished dub, written in the transaction that completes it. */
+export function dubCompletedEvent({ projectId, clipId, targetLanguageCode, voice, aspectRatio }: Pick<FrozenDubbingRequest, "projectId" | "clipId" | "targetLanguageCode" | "voice" | "aspectRatio">) {
+  return { projectId, clipId, type: "dub_completed" as const, metadata: { languageCode: targetLanguageCode, voice, aspectRatio } };
+}
+
 /** What the translation and the voice are told about a language. `style` settles what one speaker must not mix: dialect,
  * form of address and register. `charsPerSecond` lets a translation be written to fit before it is spoken. Measured
  * 2026-12-23: Marin and Cedar speak 5 to 25% faster than this, Ash about at this pace. */

@@ -8,7 +8,7 @@ import { readExecutionDispatch, appendExecutionDispatch, executionDispatchIdenti
 import { takeExecutionDispatchIds, collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { lockWorkspaceUsage } from "./processing-usage";
 import { dubCreditsReserved, releaseDubCredits } from "./dub-credits";
-import { frozenDubbingRequestHash, dubTranslationRequestBody, dubSpeechIntentHash, dubTimingMatchesRequest, dubTranslatedText, dubbingArtifactBindingHash, shouldTranslateDub, DUBBING_STAGE_OUTPUTS, type DubbingArtifactStage } from "./dubbing-policy";
+import { dubCompletedEvent, frozenDubbingRequestHash, dubTranslationRequestBody, dubSpeechIntentHash, dubTimingMatchesRequest, dubTranslatedText, dubbingArtifactBindingHash, shouldTranslateDub, DUBBING_STAGE_OUTPUTS, type DubbingArtifactStage } from "./dubbing-policy";
 import { dubbingInputBinding, encodeDubbingInput, decodeDubbingInput } from "./dubbing-input";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
@@ -205,6 +205,7 @@ export class DubbingExecution extends WorkflowRunLifecycle {
           audioSizeBytes: BigInt(audio.byteLength), durationSec: evidence.probe.state === "ready" ? evidence.probe.durationSec : null,
           model: state.request.model, errorCode: null, videoErrorCode, completedAt: state.now });
       if (completed.count !== 1) throw new ExecutorControlError("authority_lost");
+      await tx.projectAnalyticsEvent.create({ data: dubCompletedEvent(state.request) });
       return this.completeExecutionWithinTransaction(tx, ref, context, { requestedCount: 1, succeededCount: 1, failedCount: 0 });
     }
     return undefined;

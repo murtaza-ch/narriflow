@@ -52,7 +52,7 @@ import {
   ClipExportError,
   type DubExportTarget,
 } from "./clip-export.service";
-import { dubVideoState, dubVoiceSubjectHash, frozenDubbingRequestHash, type DubVideoSource } from "./dubbing-policy";
+import { dubCompletedEvent, dubVideoState, dubVoiceSubjectHash, frozenDubbingRequestHash, type DubVideoSource } from "./dubbing-policy";
 
 const LIVE_RUN = ["queued", "running", "waiting"] as const;
 
@@ -392,6 +392,7 @@ export class DubbingService {
       const { id } = await tx.clipDub.create({ data: { ...dubIdentity(source, request), projectId, model: voice.model, status: "completed", voiceDubId: voice.id, voiceSubjectHash: plan.voiceSubjectHash,
         transcriptText: dubTranscript(plan), translatedText: voice.translatedText, audioStorageKey: voice.audioStorageKey, audioSizeBytes: voice.audioSizeBytes, durationSec: voice.durationSec,
         startedAt: now, completedAt: now, deploymentEpoch: admission.epoch }, select: { id: true } });
+      await tx.projectAnalyticsEvent.create({ data: dubCompletedEvent({ ...request, projectId }) });
       await admitDubVideo(tx, { dubId: id, projectId, workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, clipId: source.id, aspectRatio: request.aspectRatio, editorRevision: source.editorRevision });
       return tx.clipDub.findUniqueOrThrow({ where: { id }, include: dubVideoInclude });
     });

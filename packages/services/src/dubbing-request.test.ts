@@ -39,7 +39,7 @@ function clipRow(options: { endSec?: number; text?: string } = {}) {
 
 type Dub = Record<string, unknown> & { id: string; status: string };
 function world(options: { clip?: ReturnType<typeof clipRow>; tier?: string } = {}) {
-  const state = { clip: options.clip ?? clipRow(), dubs: [] as Dub[], debits: [] as Array<Record<string, unknown>>, exports: [] as Array<Record<string, unknown>>, handoffs: 0 };
+  const state = { clip: options.clip ?? clipRow(), dubs: [] as Dub[], debits: [] as Array<Record<string, unknown>>, exports: [] as Array<Record<string, unknown>>, events: [] as Array<Record<string, unknown>>, handoffs: 0 };
   const tier = options.tier ?? "pro";
   const fits = (row: Record<string, unknown>, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, want]) => {
     const value = row[key] ?? null;
@@ -69,6 +69,7 @@ function world(options: { clip?: ReturnType<typeof clipRow>; tier?: string } = {
       },
     },
     dubCreditDebit: { create: async ({ data }: { data: Record<string, unknown> }) => void state.debits.push(data) },
+    projectAnalyticsEvent: { create: async ({ data }: { data: Record<string, unknown> }) => void state.events.push(data) },
     clipExport: { upsert: async ({ create }: { create: Record<string, unknown> }) => { state.exports.push(create); return { ...create, id: "export-1" }; } },
   };
   const client = { ...tx, $transaction: async (work: (value: unknown) => Promise<unknown>) => work(tx) };
@@ -149,6 +150,8 @@ describe("a voice the clip already has is free", () => {
     expect(w.state.debits).toHaveLength(1);
     expect(w.state.exports).toEqual([expect.objectContaining({ dubId: second.dub.id })]);
     expect(w.state.handoffs).toBe(1);
+    // It counts as a finished dub at once; an accepted one counts when its voice is ready.
+    expect(w.state.events).toEqual([{ projectId: PROJECT, clipId: CLIP, type: "dub_completed", metadata: { languageCode: "es", voice: "marin", aspectRatio: "1:1" } }]);
   });
 
   test("a new revision with the same words reuses the first voice, never a copy of it", async () => {
