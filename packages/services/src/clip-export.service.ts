@@ -48,7 +48,7 @@ import { analyticsService } from "./analytics.service";
 import { accessibleProjectWhere, guestAccessibleProjectWhere } from "./project-access";
 import { headObject, presignDownloadUrl } from "./r2-storage";
 import { clipExportSubtitleFiles, effectiveCaptionLanguage, resolveRenderedClipDocument } from "./clip-export-subtitles";
-import { workspaceService } from "./workspace.service";
+import { type ActorCheck, workspaceService } from "./workspace.service";
 import { WorkflowRunLifecycle, type WorkflowAttemptRef } from "./workflow-run-lifecycle";
 import { projectHasLiveSource } from "./clip-preparation";
 import { acquireLibraryLockShared } from "./library-reference-guard";
@@ -742,7 +742,7 @@ export class ClipExportService {
     idempotencyKey: string,
     mutation?: IntegrationMutation,
   ): Promise<{ export: ClipExportSnapshot; reused: boolean; output: ClipExportOutput; replayed: boolean; receiptId: string }> {
-    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume");
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume", mutation);
     const prisma = requirePrisma();
     let clip: NonNullable<Awaited<ReturnType<typeof loadClip>>>;
     let resolution: ClipExportResolution;
@@ -855,6 +855,7 @@ export class ClipExportService {
           scope.actorUserId,
           scope.workspaceId,
           "processing.consume",
+          mutation,
         );
       },
       beforeAccept: mutation?.beforeAccept,
@@ -952,8 +953,9 @@ export class ClipExportService {
     projectId: string,
     clipId: string,
     exportId: string,
+    check?: ActorCheck,
   ): Promise<ClipExportSnapshot | null> {
-    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download");
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download", check);
     const prisma = requirePrisma();
     const row = await prisma.clipExport.findFirst({
       where: {
@@ -1148,9 +1150,10 @@ export class ClipExportService {
     clipId: string,
     exportId: string,
     beforeMutation?: (tx: Prisma.TransactionClient) => Promise<void>,
+    check?: ActorCheck,
   ) {
-    await this.retryFailedExport(scope, projectId, clipId, exportId, false, beforeMutation);
-    return this.getOwned(scope, projectId, clipId, exportId);
+    await this.retryFailedExport(scope, projectId, clipId, exportId, false, beforeMutation, check);
+    return this.getOwned(scope, projectId, clipId, exportId, check);
   }
 
   /** Queues a dub's failed video render again. A dub export is reachable only
@@ -1166,8 +1169,9 @@ export class ClipExportService {
     exportId: string,
     dub: boolean,
     beforeMutation?: (tx: Prisma.TransactionClient) => Promise<void>,
+    check?: ActorCheck,
   ) {
-    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume");
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume", check);
     const prisma = requirePrisma();
     const owned = await prisma.clipExport.findFirst({
       where: {

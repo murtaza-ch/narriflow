@@ -7,6 +7,7 @@ import { Button } from "@narriflow/ui/components/button";
  * Why a pending or restricted workspace can't import, publish or edit, shown
  * on every page so hidden actions never go unexplained. Owners get the way
  * out; everyone else is told who can fix it. The billing page explains itself.
+ * A suspension has no billing way out, so it says so on every page.
  */
 export function WorkspaceStatusNotice({
   status,
@@ -17,6 +18,13 @@ export function WorkspaceStatusNotice({
   role: WorkspaceAccessRole;
   pathname: string | null;
 }) {
+  if (status === "suspended") {
+    return (
+      <Flex role="status" px={{ base: "4", md: "8" }} py="2" bg="danger.subtle">
+        <Text fontSize="sm" color="fg">This workspace is suspended. Contact support.</Text>
+      </Flex>
+    );
+  }
   if (status === "active" || pathname?.startsWith("/settings/billing")) return null;
   const owner = role === "owner";
   const message =

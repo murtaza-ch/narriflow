@@ -1,18 +1,18 @@
 import { describe, expect, mock, test } from "bun:test";
 import { type AppUser, ClerkDirectoryUnavailableError, type WorkspaceActorContext } from "@narriflow/auth";
 import { ExpectedDomainFailureError } from "@narriflow/services/expected-domain-failure";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import {
+  createRouteApp,
   getActor,
-  guardMiddleware,
   getProject,
   getRecordedRateLimit,
   getSignedInActor,
   installRequestPolicy,
-  registerRoute,
   requireAdmissionDeclaration,
 } from "./admission";
+import type { AdmissionEntry, AdmissionTable, RouteMethod } from "../domains/platform/admission-table";
 import type { ApiEnv } from "./env";
 import {
   apiErrorHandler,
@@ -29,6 +29,23 @@ import type {
 } from "./request-policy";
 import { createRequestPolicyRuntime } from "./request-policy-runtime";
 import { requireJsonContentType, validate } from "./route";
+
+/** Mounts one declared route on the harness app, the way a domain app registers it. */
+function registerRoute(
+  app: Hono<ApiEnv>,
+  method: RouteMethod,
+  path: string,
+  entry: AdmissionEntry,
+  handlers: readonly MiddlewareHandler<ApiEnv>[],
+): void {
+  const routes = createRouteApp({ [`${method} ${path}`]: entry } as AdmissionTable);
+  const register = routes[method.toLowerCase() as Lowercase<RouteMethod>] as unknown as (
+    path: string,
+    ...handlers: MiddlewareHandler<ApiEnv>[]
+  ) => void;
+  register(path, ...handlers);
+  app.route("/", routes);
+}
 
 const user = { id: "actor-user", clerkId: "clerk-1" } as AppUser;
 const workspaceContext: WorkspaceActorContext = {
@@ -717,8 +734,7 @@ describe("JSON content type guard", () => {
     const handler = mock(() => Response.json({}));
     const h = harness({
       register: (app) => {
-        app.use("/api/json/*", guardMiddleware(requireJsonContentType()));
-        registerRoute(app, "POST", "/api/json/thing", { kind: "workspace", capability: "content.edit" }, [handler]);
+        registerRoute(app, "POST", "/api/json/thing", { kind: "workspace", capability: "content.edit" }, [requireJsonContentType(), handler]);
       },
     });
     const response = await h.request("/api/json/thing", {

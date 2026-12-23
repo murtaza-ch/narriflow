@@ -1,6 +1,7 @@
 import { withServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createApiApp, type ApiAppDependencies } from "./app";
 import type { ApiDomainRoutes } from "./domains";
+import { createAdminDomainRoutes } from "./domains/admin";
 import { loadApiConfig } from "./config";
 import { createExternalRoutes, createDomainRoutes } from "./runtime";
 import { createRequestPolicyRuntime, type RequestPolicyRuntime } from "./http/request-policy-runtime";
@@ -17,6 +18,7 @@ export function inertConfig() {
     CLERK_AUTHORIZED_PARTIES: "http://localhost:3000",
     CLERK_SECRET_KEY: "sk_test_inert",
     CLERK_PUBLISHABLE_KEY: "pk_test_inert",
+    ADMIN_ORIGIN: "http://localhost:3001",
   });
 }
 
@@ -31,7 +33,8 @@ export function createInventoryApp(
     policyRuntime?: RequestPolicyRuntime;
     domains?: Partial<ApiDomainRoutes>;
     health?: Partial<ApiAppDependencies["health"]>;
-    admin?: Partial<ApiAppDependencies["admin"]>;
+    ingressRateLimit?: ApiAppDependencies["ingressRateLimit"];
+    admin?: ApiAppDependencies["admin"];
   } = {},
 ): Hono<ApiEnv> {
   const config = inertConfig();
@@ -42,6 +45,7 @@ export function createInventoryApp(
     },
     resolveScopedWorkspace: async () => null,
     staffAllowlist: new Set(),
+    adminOrigin: config.adminOrigin,
     policy: {
       resolveProject: async () => ({ kind: "inaccessible" }) as never,
       rateLimit: async () => ({ allowed: true }),
@@ -70,6 +74,7 @@ export function createInventoryApp(
     },
     domains: { ...createDomainRoutes(config), ...overrides.domains },
     ...createExternalRoutes(config),
-    admin: { rateLimit: async () => ({ allowed: true }) as never, ...overrides.admin },
+    admin: overrides.admin ?? createAdminDomainRoutes(config),
+    ingressRateLimit: overrides.ingressRateLimit ?? (async () => ({ allowed: true }) as never),
   }));
 }

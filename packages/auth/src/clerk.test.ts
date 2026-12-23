@@ -2,7 +2,6 @@ import { createClerkClient } from "@clerk/backend";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { createBearerAuthenticator, isClerkNotFound, isClerkUnavailable, type SessionTokenVerifier } from "./clerk";
-import { parseStaffAllowlist, resolvePlatformActor } from "./staff";
 
 const WEB_ORIGIN = "https://narriflow-dev.vercel.app";
 const API_URL = "http://localhost:4000/api/session/bootstrap";
@@ -61,6 +60,16 @@ describe("Bearer session verification", () => {
       status: "authenticated",
       identity: { clerkUserId: "user_clerk_1", sessionId: "sess_1" },
     });
+  });
+
+  test("carries the audience, actor and factor age the admin area checks", async () => {
+    const plain = await authenticate(request({ authorization: `Bearer ${sessionToken()}` }));
+    expect(plain).toMatchObject({ identity: { azp: WEB_ORIGIN, act: false, fva: null } });
+
+    const acting = await authenticate(
+      request({ authorization: `Bearer ${sessionToken({ act: { sub: "user_support" }, fva: [3, -1] })}` }),
+    );
+    expect(acting).toMatchObject({ identity: { act: true, fva: [3, -1] } });
   });
 
   test("a missing Authorization header is a 401 even when a Clerk cookie is present", async () => {
@@ -278,28 +287,5 @@ describe("Clerk 404 detection", () => {
     }
     expect(isClerkUnavailable("boom")).toBe(false);
     expect(isClerkUnavailable(null)).toBe(false);
-  });
-});
-
-describe("platform staff", () => {
-  test("only an exact allowlisted Clerk user id resolves to staff, and the list is empty by default", async () => {
-    const staff = await authenticate(
-      request({ authorization: `Bearer ${sessionToken({ sub: "user_staff", role: "admin", staff: true })}` }),
-    );
-    const member = await authenticate(
-      request({ authorization: `Bearer ${sessionToken({ sub: "user_staff_2", org_role: "org:admin" })}` }),
-    );
-    if (staff.status !== "authenticated" || member.status !== "authenticated") throw new Error("setup");
-
-    expect(resolvePlatformActor(staff.identity, parseStaffAllowlist(undefined))).toBeNull();
-    expect(resolvePlatformActor(staff.identity, parseStaffAllowlist(""))).toBeNull();
-
-    const allowlist = parseStaffAllowlist(" user_staff , ,user_other ");
-    expect(resolvePlatformActor(staff.identity, allowlist)).toEqual({
-      kind: "platform_staff",
-      clerkUserId: "user_staff",
-    });
-    expect(resolvePlatformActor(member.identity, allowlist)).toBeNull();
-    expect(resolvePlatformActor(member.identity, parseStaffAllowlist("user_staff"))).toBeNull();
   });
 });

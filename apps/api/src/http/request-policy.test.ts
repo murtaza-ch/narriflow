@@ -174,6 +174,24 @@ describe("Authenticated Request Policy", () => {
     }
   });
 
+  test("a suspended Workspace refuses every role and points nobody at billing", async () => {
+    for (const role of ["owner", "admin", "editor", "viewer"] as const) {
+      const policy = createPolicy(
+        makeDependencies({ resolveActorScope: async () => ({ ...actorScope, role, status: "suspended" }) }),
+      );
+      const result = await policy.execute({
+        adapter: "stream",
+        operationName: `${role}-suspended`,
+        admission: { kind: "workspace", capability: "content.view" },
+        operation: async () => true,
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: "workspace_restricted", details: { ownerCanResolve: false } },
+      });
+    }
+  });
+
   test("keeps actor and Workspace owner identity distinct through the operation", async () => {
     const policy = createPolicy();
 

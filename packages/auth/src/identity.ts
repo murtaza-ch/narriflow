@@ -59,6 +59,19 @@ export class ClerkIdentityDeletedError extends Error {
   }
 }
 
+/** Staff suspended this person: they are refused wherever their App User would be handed to a request. */
+export class AccountSuspendedError extends Error {
+  constructor(readonly clerkId: string) {
+    super("This account is suspended");
+    this.name = "AccountSuspendedError";
+  }
+}
+
+function refuseSuspended(user: AppUser): AppUser {
+  if (user.suspendedAt) throw new AccountSuspendedError(user.clerkId);
+  return user;
+}
+
 /** The email belongs to another live Clerk identity, so this person cannot be provisioned until support merges the accounts. */
 export class ClerkEmailConflictError extends Error {
   constructor(readonly clerkId: string) {
@@ -309,6 +322,8 @@ export async function markUserDeletedByClerkId(
 
     const user = await tx.user.findUnique({ where: { clerkId }, select: { id: true, deletedAt: true } });
     if (!user) return { count: 0 };
+    // The User row before any owned Workspace: suspension's order, so the two cannot deadlock.
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id}::uuid FOR NO KEY UPDATE`;
 
     const now = new Date();
     await tx.authIdentity.deleteMany({ where: { userId: user.id } });
@@ -537,6 +552,7 @@ export async function getAppUserForClerkIdentity(
   ]);
 
   if (existing) {
+    refuseSuspended(existing);
     if (!existing.defaultBrandTemplateId) {
       await ensureFirstUseBrandTemplate(existing.id);
     }
@@ -544,13 +560,13 @@ export async function getAppUserForClerkIdentity(
       await ensurePersonalWorkspace(existing.id);
     }
     if (needsUserRefresh(existing)) {
-      return syncClerkUserPayload(await fetchClerkUser(clerkClient, clerkUserId), clerkClient);
+      return refuseSuspended(await syncClerkUserPayload(await fetchClerkUser(clerkClient, clerkUserId), clerkClient));
     }
 
     return existing;
   }
 
-  return syncClerkUserPayload(await fetchClerkUser(clerkClient, clerkUserId), clerkClient);
+  return refuseSuspended(await syncClerkUserPayload(await fetchClerkUser(clerkClient, clerkUserId), clerkClient));
 }
 
 export interface WorkspaceRequestActor {
@@ -599,6 +615,7 @@ export async function readWorkspaceRequestActor(
 
   if (
     !user ||
+    user.suspendedAt ||
     !membership ||
     !workspace ||
     !personalOwnership ||

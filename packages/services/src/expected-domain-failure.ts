@@ -76,6 +76,11 @@ export interface ExpectedDomainFailure<
   readonly kind: ExpectedDomainFailureKind;
   readonly details?: TDetails;
   readonly retryAfterSeconds?: number;
+  /**
+   * The request never started, so this is not its outcome: sending it again,
+   * under the same key, may answer differently.
+   */
+  readonly rerunnable?: boolean;
 }
 
 export class ExpectedDomainFailureError<
@@ -86,6 +91,7 @@ export class ExpectedDomainFailureError<
   readonly kind: ExpectedDomainFailureKind;
   readonly details?: TDetails;
   readonly retryAfterSeconds?: number;
+  readonly rerunnable?: boolean;
 
   constructor(input: {
     code: TCode;
@@ -93,6 +99,7 @@ export class ExpectedDomainFailureError<
     message: string;
     details?: TDetails;
     retryAfterSeconds?: number;
+    rerunnable?: boolean;
   }) {
     super(input.message);
     this.name = "ExpectedDomainFailure";
@@ -105,6 +112,7 @@ export class ExpectedDomainFailureError<
           Math.max(1, Math.ceil(input.retryAfterSeconds)),
         )
       : undefined;
+    this.rerunnable = input.rerunnable;
   }
 }
 

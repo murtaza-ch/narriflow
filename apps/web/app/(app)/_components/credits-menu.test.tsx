@@ -53,6 +53,14 @@ describe("creditsUpgradeTier", () => {
     expect(creditsUpgradeTier("creator", 300)).toBe("pro");
   });
 
+  test("counts granted credits on top of any plan, and skips plans a staff raise already passes", () => {
+    // 300 plan credits plus 500 granted: the next plan has room past 800 spent.
+    expect(creditsUpgradeTier("creator", 800, { limit: 800, granted: 500 })).toBe("pro");
+    // An override gives this Creator Workspace 1,000 a month, more than Pro's 900.
+    expect(creditsUpgradeTier("creator", 1000, { limit: 1000, granted: 0 })).toBe("business");
+    expect(creditsUpgradeTier("creator", 2000, { limit: 2000, granted: 0 })).toBeNull();
+  });
+
   test("offers nothing when no higher plan has room, or on the top plan", () => {
     expect(creditsUpgradeTier("free", 1900)).toBeNull();
     expect(creditsUpgradeTier("pro", 1800)).toBeNull();

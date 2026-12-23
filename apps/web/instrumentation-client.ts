@@ -1,10 +1,12 @@
 import posthog from "posthog-js";
 import { isUntrackedPath, keepAnalyticsEvent, scrubAnalyticsEvent } from "./lib/analytics";
 import { createExceptionRequestIds } from "./lib/exception-request-id";
+import { readSupportSession } from "./lib/support-session";
 
 const token = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN;
 
-if (token && !isUntrackedPath(window.location.pathname)) {
+// A support session is staff looking at a customer: nothing is identified, captured or recorded.
+if (token && !isUntrackedPath(window.location.pathname) && !readSupportSession()) {
   // Capture phase, so the API error's requestId is read before PostHog's handler builds `$exception`.
   const exceptionRequestIds = createExceptionRequestIds();
   window.addEventListener("error", (event) => exceptionRequestIds.observe(event.error), true);

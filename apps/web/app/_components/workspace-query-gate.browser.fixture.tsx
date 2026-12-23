@@ -163,6 +163,10 @@ async function fakeApi(input: string | URL | Request, init?: RequestInit): Promi
         inFlight: 0,
         inFlightLimit: 1,
         maxUploadSeconds: 600,
+        planCredits: 60,
+        grantedCredits: 0,
+        socialDestinations: 0,
+        libraryStorageBytes: 0,
       },
     };
     return json(body, 200, { "X-Workspace-Id": selected.id });

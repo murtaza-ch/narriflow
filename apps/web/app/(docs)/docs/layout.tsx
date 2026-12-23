@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Box, Flex } from "@chakra-ui/react";
-import { ShellPanel } from "@/app/(app)/_components/shell-panel";
+import { ShellPanel } from "@narriflow/ui/components/shell-panel";
 import { docsNavigation } from "@/lib/docs/navigation";
 import { DOCS_DESCRIPTION } from "@/lib/docs/site";
 import { DocsHeader } from "../_components/docs-header";

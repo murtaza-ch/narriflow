@@ -17,6 +17,9 @@ function requirePrisma() {
   return prisma;
 }
 
+/** A finishing is one accepted request; its steps go on if its person is suspended meanwhile. */
+const ACCEPTED = { acceptedWork: true } as const;
+
 function childFence(authority: FinishingWorkAuthority, scope: {workspaceId:string;projectId:string;actorUserId?:string;clipId?:string;capability?:WorkspaceCapability}) {
   return (tx: Prisma.TransactionClient) => assertGenerationFinishingAuthority(tx,authority,scope);
 }
@@ -26,25 +29,25 @@ export function getGenerationFinishing() {
   return createGenerationFinishing({
     prisma: requirePrisma(),
     register: deliverExecutionDispatches,
-    requireActor: (userId, workspaceId) => workspaceService.requireActor(userId, workspaceId, "processing.consume"),
+    requireActor: (userId, workspaceId) => workspaceService.requireActor(userId, workspaceId, "processing.consume", ACCEPTED),
     canManagePublishing: (userId, workspaceId) =>
-      workspaceService.requireActor(userId, workspaceId, "publishing.manage").then(
+      workspaceService.requireActor(userId, workspaceId, "publishing.manage", ACCEPTED).then(
         () => true,
         (error) => {
           if (error instanceof ExpectedDomainFailureError) return false;
           throw error;
         },
       ),
-    createExport: (scope, projectId, clipId, input, key, authority) => clipExportService.create(scope, projectId, clipId, input, key, {clientIdempotencyKey:key,beforeMutation:childFence(authority,{...scope,projectId,clipId})}),
-    retryExport: (scope, projectId, clipId, exportId, authority) => clipExportService.retryFailed(scope, projectId, clipId, exportId, childFence(authority,{...scope,projectId,clipId})),
-    writeCopy: (input, authority) => assistedSocialCopyService.generate(input,{beforeWrite:childFence(authority,input)}),
+    createExport: (scope, projectId, clipId, input, key, authority) => clipExportService.create(scope, projectId, clipId, input, key, {clientIdempotencyKey:key,beforeMutation:childFence(authority,{...scope,projectId,clipId}),...ACCEPTED}),
+    retryExport: (scope, projectId, clipId, exportId, authority) => clipExportService.retryFailed(scope, projectId, clipId, exportId, childFence(authority,{...scope,projectId,clipId}), ACCEPTED),
+    writeCopy: (input, authority) => assistedSocialCopyService.generate(input,{beforeWrite:childFence(authority,input),...ACCEPTED}),
     queueAccounts: (workspaceId, accountIds) => publishingQueue.activeAccounts(workspaceId, accountIds),
     propose: async (input, authority) => {
       const finishing=await requirePrisma().generationFinishing.findUniqueOrThrow({where:{id:authority.reference.subject.id},select:{projectId:true}});
       return publishingQueue.propose(
       { actorUserId: input.actorUserId, workspaceId: input.workspaceId },
       { clipId: input.clipId, exportId: input.exportId, socialAccountId: input.socialAccountId },
-      { source: "finishing", copyGenerationId: input.copyGenerationId, mutation: { clientIdempotencyKey: input.idempotencyKey, beforeMutation:childFence(authority,{...input,projectId:finishing.projectId,capability:"publishing.manage"}) } },
+      { source: "finishing", copyGenerationId: input.copyGenerationId, mutation: { clientIdempotencyKey: input.idempotencyKey, beforeMutation:childFence(authority,{...input,projectId:finishing.projectId,capability:"publishing.manage"}), ...ACCEPTED } },
     ); },
     acceptUnderGrant: (input,authority) => acceptProposalUnderGrant(input,{beforeWrite:childFence(authority,{...input,capability:"publishing.manage"})}),
     sendReviewRound: (input,authority) => sendReviewRoundUnderGrant(input,{beforeWrite:childFence(authority,input)}),

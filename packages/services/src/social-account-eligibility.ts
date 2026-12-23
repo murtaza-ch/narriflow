@@ -6,20 +6,21 @@ import {
 	PlanRequirementError,
 	requirePlanFeature,
 } from "./plan-features";
+import { readWorkspaceLimits } from "./workspace-limits";
 
 /**
  * Social Destination plan rules, shared by every path that connects an account
  * or publishes to one.
  *
- * Every connected account that is not revoked holds one of the plan's
- * `socialDestinations` slots, across providers. On a plan with fewer slots than
+ * Every connected account that is not revoked holds one of the Workspace's
+ * `socialDestinations` slots, across providers. With fewer slots than
  * accounts (after a downgrade), the oldest accounts by `createdAt`, then `id`,
  * may publish and the rest are plan-ineligible; their tokens stay. Disconnecting
  * an older account makes the next one eligible.
  */
 
-type SocialAccountReader = Pick<Prisma.TransactionClient, "socialAccount">;
-type WorkspacePlanReader = Pick<Prisma.TransactionClient, "socialAccount" | "workspace">;
+type SocialAccountReader = Pick<Prisma.TransactionClient, "socialAccount" | "workspaceLimitOverride">;
+type WorkspacePlanReader = SocialAccountReader & Pick<Prisma.TransactionClient, "workspace">;
 
 /** Accounts in these states hold a slot. Revocation frees it. */
 export const SOCIAL_DESTINATION_SLOT_WHERE = { status: { not: "revoked" } } as const satisfies Prisma.SocialAccountWhereInput;
@@ -32,17 +33,18 @@ export async function lockWorkspaceSocialAccounts(tx: Prisma.TransactionClient, 
 
 /**
  * The accounts of `accounts` that may publish on `tier`: none without
- * `publishing.schedule`, otherwise the oldest up to the plan's slot count.
- * `accounts` must be the Workspace's slot-holding accounts.
+ * `publishing.schedule`, otherwise the oldest up to `slots`, the Workspace's
+ * effective limit. `accounts` must be the Workspace's slot-holding accounts.
  */
 export function publishableSocialAccountIds(
 	tier: string | null | undefined,
 	accounts: ReadonlyArray<{ id: string; createdAt: Date }>,
+	slots: number = planLimits(tier).socialDestinations,
 ): Set<string> {
 	if (!hasFeature(tier, "publishing.schedule")) return new Set();
 	const ordered = [...accounts].sort((left, right) =>
 		left.createdAt.getTime() - right.createdAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
-	return new Set(ordered.slice(0, planLimits(tier).socialDestinations).map((account) => account.id));
+	return new Set(ordered.slice(0, slots).map((account) => account.id));
 }
 
 /** Reads the Workspace's slot-holding accounts and returns the ones that may publish on `tier`. */
@@ -50,12 +52,16 @@ export async function readPublishableSocialAccountIds(
 	db: SocialAccountReader,
 	workspaceId: string,
 	tier: string | null | undefined,
-): Promise<{ eligible: Set<string>; used: number }> {
-	const accounts = await db.socialAccount.findMany({
-		where: { workspaceId, ...SOCIAL_DESTINATION_SLOT_WHERE },
-		select: { id: true, createdAt: true },
-	});
-	return { eligible: publishableSocialAccountIds(tier, accounts), used: accounts.length };
+): Promise<{ eligible: Set<string>; used: number; slots: number }> {
+	const [accounts, limits] = await Promise.all([
+		db.socialAccount.findMany({
+			where: { workspaceId, ...SOCIAL_DESTINATION_SLOT_WHERE },
+			select: { id: true, createdAt: true },
+		}),
+		readWorkspaceLimits(db, workspaceId, resolvePricingTier(tier)),
+	]);
+	const slots = limits.socialDestinations;
+	return { eligible: publishableSocialAccountIds(tier, accounts, slots), used: accounts.length, slots };
 }
 
 /**
@@ -68,19 +74,23 @@ export async function requirePublishableSocialAccount(
 	input: { workspaceId: string; accountId: string; tier: string | null | undefined },
 ): Promise<void> {
 	requirePlanFeature(input.tier, "publishing.schedule");
-	const { eligible, used } = await readPublishableSocialAccountIds(db, input.workspaceId, input.tier);
+	const { eligible, used, slots } = await readPublishableSocialAccountIds(db, input.workspaceId, input.tier);
 	if (eligible.has(input.accountId)) return;
-	throw socialAccountBeyondPlanError(input.tier, used);
+	throw socialAccountBeyondPlanError(input.tier, used, slots);
 }
 
-/** The refusal for an account the plan's slot count leaves out. */
-export function socialAccountBeyondPlanError(tier: string | null | undefined, used: number) {
+/** The refusal for an account the Workspace's slot count leaves out. */
+export function socialAccountBeyondPlanError(
+	tier: string | null | undefined,
+	used: number,
+	max: number = planLimits(tier).socialDestinations,
+) {
 	const currentTier = resolvePricingTier(tier);
-	const max = PLAN_CATALOG[currentTier].limits.socialDestinations;
+	const whose = max === PLAN_CATALOG[currentTier].limits.socialDestinations ? "plan" : "workspace";
 	const requiredTier = lowestTier((plan) => plan.features["publishing.schedule"] && plan.limits.socialDestinations >= used);
 	return new PlanRequirementError({
 		code: "plan_limit_reached",
-		message: `This plan publishes to its ${max} oldest connected social accounts. Disconnect an older account to publish to this one.`,
+		message: `This ${whose} publishes to its ${max} oldest connected social accounts. Disconnect an older account to publish to this one.`,
 		currentTier,
 		requiredTier,
 		limit: "socialDestinations",

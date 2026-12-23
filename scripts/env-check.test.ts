@@ -145,6 +145,25 @@ describe("serverless env check", () => {
     expect(JSON.stringify(issues)).not.toContain("pk_");
     expect(JSON.stringify(issues)).not.toContain("sk_");
   });
+  test("checks the admin dashboard file only where one exists, without printing keys", () => {
+    const withAdmin = (admin: EnvironmentValues, overrides: EnvironmentValues = {}) =>
+      messages(checkEnvironmentValues(files({ api: api({ ADMIN_ORIGIN: "http://localhost:3001", ...overrides }), admin })));
+    const admin = {
+      VITE_API_URL: "http://localhost:4000",
+      VITE_WEB_URL: "http://localhost:3000",
+      VITE_CLERK_PUBLISHABLE_KEY: "pk_shared",
+    };
+    expect(withAdmin(admin)).toEqual([]);
+    expect(withAdmin(admin, { ADMIN_ORIGIN: "" })).toEqual(["api is missing ADMIN_ORIGIN, so it answers 404 to the admin dashboard"]);
+    expect(withAdmin({ ...admin, VITE_API_URL: "http://localhost:3000", VITE_CLERK_PUBLISHABLE_KEY: "pk_other", CLERK_SECRET_KEY: "sk_shared" })).toEqual([
+      "admin VITE_API_URL and api API_ORIGIN are not the same origin",
+      "api CLERK_PUBLISHABLE_KEY and admin VITE_CLERK_PUBLISHABLE_KEY do not agree",
+      "admin env file holds CLERK_SECRET_KEY; it takes only VITE_ settings, which are public",
+    ]);
+    expect(messages(checkEnvironmentValues(files({ api: api({ ADMIN_ORIGIN: "http://localhost:3000" }) })))).toEqual([
+      "api ADMIN_ORIGIN must be an origin of its own, not the web origin",
+    ]);
+  });
   test("lists backend settings left in web by name only", () => {
     expect(webBackendVariables(web({ DATABASE_URL: "postgresql://secret", STRIPE_SECRET_KEY: "sk_secret", NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_secret", R2_BUCKET: "x", NEXT_PUBLIC_GOOGLE_CLIENT_ID: "public", NODE_ENV: "development", CLERK_WEBHOOK_SECRET: "whsec" }))).toEqual(["CLERK_WEBHOOK_SECRET", "DATABASE_URL", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "R2_BUCKET", "STRIPE_SECRET_KEY"]);
     expect(webBackendVariables(web({ ALERT_WEBHOOK_URL: "https://discord.test", CLOUDFLARE_ACCOUNT_ID: "account", CLOUDFLARE_ANALYTICS_TOKEN: "token" }))).toEqual(["ALERT_WEBHOOK_URL", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_ANALYTICS_TOKEN"]);

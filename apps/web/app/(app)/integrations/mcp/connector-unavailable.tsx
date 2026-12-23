@@ -51,7 +51,9 @@ export function ConnectorUnavailable({
   const canManageBilling = reason !== "role" && workspaceAllowsCapability(workspace, "billing.manage");
   const required = lowestTierWithFeature("integrations.mcp");
   const description =
-    reason === "role"
+    reason === "status" && workspace.status === "suspended"
+      ? `${workspace.workspaceName} is suspended, so ${action.toLowerCase()} is paused. Contact support.`
+      : reason === "role"
       ? `${action} in ${workspace.workspaceName} needs editor access. Ask a workspace owner or admin.`
       : reason === "plan"
         ? `${workspace.workspaceName} is on the ${PLAN_CATALOG[resolvePricingTier(workspace.pricingTier)].name} plan. ${action} needs ${required ? `the ${PLAN_CATALOG[required].name} plan` : "a higher plan"}.${canManageBilling ? "" : " Ask the workspace owner to upgrade."}`
@@ -85,6 +87,6 @@ export function connectorWorkspaceFromError(error: unknown): HandoffWorkspace | 
   const { workspaceId, workspaceName, role, status, pricingTier } = workspace;
   if (typeof workspaceId !== "string" || typeof workspaceName !== "string" || typeof pricingTier !== "string") return null;
   if (role !== "owner" && role !== "admin" && role !== "editor" && role !== "viewer") return null;
-  if (status !== "active" && status !== "pending_payment" && status !== "restricted") return null;
+  if (status !== "active" && status !== "pending_payment" && status !== "restricted" && status !== "suspended") return null;
   return { workspaceId, workspaceName, role, status, pricingTier };
 }

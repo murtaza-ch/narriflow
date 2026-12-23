@@ -18,6 +18,7 @@ Slowness is a bug. Never mistake patience for progress. When a workflow drags, s
 - `apps/web` — Next.js 16 App Router UI + Clerk sign-in. A client of the API: no database, storage, billing or provider access, no Server Actions, no backend route handlers (only docs and blog content: search, Markdown, llms text, OG images, the blog RSS feed). Biome and `bun run check:web-split` ban importing `@narriflow/{services,db,auth,mcp-core,email,api}`.
   Public docs live at `/docs`: pages in `content/docs/**.mdx` (Mintlify component names), navigation in `lib/docs/navigation.ts`, UI in `app/(docs)`. The API reference renders from the generated public OpenAPI document (`@narriflow/api-client/openapi`), never from a live API. Write the API origin in pages as `https://api.narriflow.example` (`lib/docs/api-origin.ts`); the MDX build replaces it with `NEXT_PUBLIC_API_URL`. In-app links go through `lib/docs-url.ts`.
   The public blog lives at `/blog`: posts in `content/blog/<slug>.mdx`, media in `public/blog/<slug>/`, UI in `app/(home)/blog`, read only through `lib/blog/source.ts`.
+- `apps/admin` — the staff dashboard: Vite + TanStack Router, Query and Table on its own origin (port 3001), a browser client of `/api/admin` with the same import ban as web. Its README has the recipe for adding a resource page. Staff routes live in `apps/api/src/domains/admin`, their logic in `packages/services/src/admin`, their schemas in `packages/validators/src/admin` (ADR 0036). Not deployed yet.
 - `apps/api` — Hono API on Cloudflare Workers at its own origin: first-party `/api/*` routes per domain (`src/domains/<domain>/{routes,admission,runtime}.ts`), public REST `/api/v1/*`, remote `/mcp`, provider webhooks, hibernating progress sockets. Each domain's `admission.ts` declares every route's capability, rate scope or independent trust; `bun run --cwd apps/api test:inventory` fails on an undeclared route or a phantom declaration. HTTP modules admit, validate, call services and serialize; business logic stays in `packages/services`.
 - `apps/media` — one-shot Modal Functions and the outbound laptop fetch agent. Pinned Python/Bun images own FFmpeg/ffprobe/yt-dlp and media transfer. Executors have no database credential; signed API commands fence every mutation.
 - `apps/mcp` — authenticated stdio bridge to remote `/mcp`; no local database or provider access.
@@ -37,6 +38,7 @@ Slowness is a bug. Never mistake patience for progress. When a workflow drags, s
 ## Critical paths (where bugs hurt most)
 
 - Plan catalog (prices, credits, features, limits) — `packages/validators/src/pricing.ts`; every plan check goes through `hasFeature`/`planLimits` or `requirePlanFeature`/`requireWithinPlanLimit` (`packages/services/src/plan-features.ts`), never a bare tier comparison.
+- Staff admission and changes — `apps/api/src/http/admin.ts`, `packages/auth/src/staff.ts`; every staff change goes through `packages/services/src/admin/admin-action.ts`. Support Sessions read only customer routes that declare `support: true` (`apps/api/src/http/support-session.ts`).
 - Credits and capacity — `packages/services/src/processing-usage.ts`; Stripe billing — `packages/services/src/workspace-billing.service.ts` + `billing.service.ts`.
 - Request admission — `apps/api/src/http/request-policy.ts` + each domain's `admission.ts` (ADR 0009); web-side gating in `apps/web/app/_components/workspace-query-gate.tsx`.
 - Upload Session admission, verification, and ingest handoff — `packages/services/src/upload-session.service.ts`.
@@ -57,7 +59,7 @@ Slowness is a bug. Never mistake patience for progress. When a workflow drags, s
 
 ## Conventions
 
-- Two origins: **W** (web, human links) and **A** (API, provider callbacks, webhooks, MCP, REST). Configure `WEB_ORIGIN`/`API_ORIGIN`, never derive an origin from `Host`. The browser calls A directly with a Clerk Bearer token and an `X-Workspace-Id` hint; there is no cookie auth and no Vercel rewrite.
+- Two public origins: **W** (web, human links) and **A** (API, provider callbacks, webhooks, MCP, REST), plus `ADMIN_ORIGIN` for the staff dashboard. Configure `WEB_ORIGIN`/`API_ORIGIN`/`ADMIN_ORIGIN`, never derive an origin from `Host`. The browser calls A directly with a Clerk Bearer token and an `X-Workspace-Id` hint; there is no cookie auth and no Vercel rewrite.
 - Browser clients use API-client domains. Worker runtimes import narrow `@narriflow/services/<module>` exports; the full services barrel is forbidden in the Worker bundle. Services remain re-exported from `packages/services/src/index.ts` for non-Worker consumers. When a domain module has separate production wiring, name that wiring `<concept>-runtime.ts`; keep the injected domain implementation in `<concept>.ts`. Use `.service.ts` for service implementations, not as a second name for runtime wiring.
 - `GLOSSARY.md` defines domain vocabulary. `docs/adr/README.md` indexes architectural decisions and explains when to add one.
 - Zod schemas live in `packages/validators`.
@@ -73,7 +75,7 @@ Slowness is a bug. Never mistake patience for progress. When a workflow drags, s
 
 ## Env
 
-- App-local env files: `apps/api/.dev.vars`, `apps/web/.env.local`, `packages/db/.env`. Never a root `.env`. See `README.md`. Web holds only `NEXT_PUBLIC_*` values and the Clerk secret its proxy needs.
+- App-local env files: `apps/api/.dev.vars`, `apps/web/.env.local`, `packages/db/.env`, and `apps/admin/.env.local` when you run the dashboard. Never a root `.env`. See `README.md`. Web holds only `NEXT_PUBLIC_*` values and the Clerk secret its proxy needs.
 - `.env*` and `.dev.vars*` are gitignored except examples. Never commit secrets or mount host environment files into media images.
 
 ### Shared development resources

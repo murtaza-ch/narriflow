@@ -52,10 +52,10 @@ async function lockRuleParents(tx:Tx,id:string) {
   if(initial.zoomConnectionId)await tx.$queryRaw`SELECT id FROM "ZoomConnection" WHERE id=${initial.zoomConnectionId}::uuid FOR SHARE`;
   return tx.autopilotRule.findUnique({where:{id},include:{zoomConnection:true}});
 }
-async function actorAllowed(tx:Tx,workspaceId:string,userId:string|null) {
+export async function actorAllowed(tx:Tx,workspaceId:string,userId:string|null) {
   if(!userId)return false;
-  const member=await tx.workspaceMember.findUnique({where:{workspaceId_userId:{workspaceId,userId}},include:{user:{select:{deletedAt:true}},workspace:{select:{status:true}}}});
-  return !!member&&!member.user.deletedAt&&workspaceAllowsCapability({role:member.role,status:member.workspace.status},"processing.consume");
+  const member=await tx.workspaceMember.findUnique({where:{workspaceId_userId:{workspaceId,userId}},include:{user:{select:{deletedAt:true,suspendedAt:true}},workspace:{select:{status:true}}}});
+  return !!member&&!member.user.deletedAt&&!member.user.suspendedAt&&workspaceAllowsCapability({role:member.role,status:member.workspace.status},"processing.consume");
 }
 async function currentJob(tx:Tx,reference:ExecutionDispatchReference) {
   await tx.$queryRaw`SELECT id FROM "ZoomWebhookJob" WHERE id=${reference.subject.id}::uuid FOR NO KEY UPDATE`;

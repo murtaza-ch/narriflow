@@ -5,6 +5,7 @@ import {
   type WorkspaceCapability,
   workspaceAllowsCapability,
 } from "@narriflow/validators";
+import type { StaffRole } from "@narriflow/validators/admin/permissions";
 import type { ZodIssue, ZodType } from "zod";
 
 export type AuthenticatedRequestAdapter = "hono" | "stream";
@@ -22,8 +23,16 @@ export type AuthenticatedRequestFailureCategory =
   | "unavailable"
   | "accepted";
 
+/** A staff member viewing as the actor. Only routes declared `support` ever see one. */
+export interface SupportSessionScope {
+  id: string;
+  staff: { userId: string; email: string; role: StaffRole };
+  expiresAt: Date;
+}
+
 export interface AuthenticatedActorScope {
   actorUserId: string;
+  supportSession?: SupportSessionScope;
 }
 
 export interface ActorScope extends AuthenticatedActorScope {
@@ -220,6 +229,9 @@ export interface AuthenticatedRequestDiagnostic {
   actorUserId?: string;
   workspaceId?: string;
   projectId?: string;
+  /** Set when staff made the request while viewing as `actorUserId`. */
+  supportSessionId?: string;
+  staffUserId?: string;
   elapsedMs: number;
   disposition: "succeeded" | "refused" | "failed";
 }
@@ -325,6 +337,9 @@ export function createAuthenticatedRequestPolicy(
           ...(actor && isWorkspaceActorScope(actor)
             ? { workspaceId: actor.workspaceId }
             : {}),
+          ...(actor?.supportSession
+            ? { supportSessionId: actor.supportSession.id, staffUserId: actor.supportSession.staff.userId }
+            : {}),
           ...(request.admission.kind === "project"
             ? { projectId: request.admission.projectId }
             : {}),
@@ -367,6 +382,16 @@ export function createAuthenticatedRequestPolicy(
               category: "authorization",
               status: 403,
               message: "You do not have permission to perform this action.",
+            });
+          }
+          // Nobody in the Workspace can lift a suspension, billing included.
+          if (workspaceActor.status === "suspended") {
+            return failed({
+              code: "workspace_restricted",
+              category: "authorization",
+              status: 403,
+              message: "This Workspace is suspended. Contact support.",
+              details: { ownerCanResolve: false },
             });
           }
           if (!workspaceAllowsCapability(workspaceActor, capability)) {
@@ -431,7 +456,8 @@ export function createAuthenticatedRequestPolicy(
         let project: ActiveProjectScope | null = null;
         if (projectRead) {
           const admitted = await projectRead;
-          if (admitted.kind === "missing") {
+          // A support session sees one Workspace: a Project elsewhere does not exist in it.
+          if (admitted.kind === "missing" || (admitted.kind === "workspace_mismatch" && actor.supportSession)) {
             return failed({
               code: "project_not_found",
               category: "missing",

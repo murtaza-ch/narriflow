@@ -38,6 +38,7 @@ import { databaseNow } from "./execution-clock";
 import { ExpectedDomainFailureError, type ExpectedDomainFailureCatalog, type ExpectedDomainFailureDetails } from "./expected-domain-failure";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import { planLimits } from "./plan-features";
+import { effectiveLimit } from "./workspace-limits";
 import { publishVisualAssetRow } from "./visual-asset-publication";
 import { parseWorkerBrandFont } from "./worker-font-parser";
 
@@ -126,8 +127,8 @@ export interface AssetUploadTransaction {
   lockStorage(): Promise<void>;
   clock(): Promise<Date>;
   /** One read for an offer: the clock, storage usage, font slots in use (live validated fonts plus open font
-   * uploads; fonts only, else 0) and whether a row expired over a day ago. */
-  offerSnapshot(isFont: boolean): Promise<{ clock: Date; usage: LibraryStorageUsage; fontSlotsTaken: number; hasStaleUploads: boolean }>;
+   * uploads; fonts only, else 0), the live storage override and whether a row expired over a day ago. */
+  offerSnapshot(isFont: boolean): Promise<{ clock: Date; usage: LibraryStorageUsage; storageOverrideBytes: number | null; fontSlotsTaken: number; hasStaleUploads: boolean }>;
   /** Deletes this Workspace's rows that expired over a day ago: they reserve nothing and no replay needs them. */
   sweepExpired(): Promise<void>;
   insert(row: AssetUploadRow): Promise<void>;
@@ -254,9 +255,10 @@ export class AssetUploadService {
     // the lock, so two offers cannot both see the same free bytes.
     const row = await this.store.transaction(scope, async (tx) => {
       await tx.lockStorage();
-      const { clock, usage, fontSlotsTaken, hasStaleUploads } = await tx.offerSnapshot(type.kind === "font");
+      const { clock, usage, storageOverrideBytes, fontSlotsTaken, hasStaleUploads } = await tx.offerSnapshot(type.kind === "font");
       if (hasStaleUploads) await tx.sweepExpired();
-      const full = libraryStorageRequirement(scope.pricingTier, usage.usedBytes + usage.reservedBytes, reserving);
+      const storageLimit = effectiveLimit(planLimits(scope.pricingTier).libraryStorageBytes, storageOverrideBytes);
+      const full = libraryStorageRequirement(scope.pricingTier, usage.usedBytes + usage.reservedBytes, reserving, storageLimit);
       if (full) {
         throw refuse("asset_library_storage_full", scope, log, {
           usedBytes: usage.usedBytes, reservedBytes: usage.reservedBytes, limitBytes: full.limitBytes,
@@ -483,10 +485,12 @@ function prismaAssetUploadTransaction(client: Tx, scope: BrandActorScope): Asset
     lockStorage: () => acquireLibraryStorageLock(client, workspaceId),
     clock: () => databaseNow(client),
     async offerSnapshot(isFont) {
-      const [row] = await client.$queryRaw<Array<{ clock: Date; usedBytes: bigint; reservedBytes: bigint; openFonts: number; hasStaleUploads: boolean }>>`SELECT
+      const [row] = await client.$queryRaw<Array<{ clock: Date; usedBytes: bigint; reservedBytes: bigint; storageOverride: bigint | null; openFonts: number; hasStaleUploads: boolean }>>`SELECT
   (clock_timestamp() AT TIME ZONE 'UTC') AS "clock",
   (${libraryUsedBytesSql(scope)})::bigint AS "usedBytes",
   (${libraryReservedBytesSql(workspaceId)})::bigint AS "reservedBytes",
+  (SELECT o."value" FROM "WorkspaceLimitOverride" o WHERE o."workspaceId" = ${workspaceId}::uuid AND o."limitKey" = 'libraryStorageBytes'
+    AND (o."expiresAt" IS NULL OR o."expiresAt" > (clock_timestamp() AT TIME ZONE 'UTC'))) AS "storageOverride",
   (SELECT COUNT(*)::int FROM "AssetUpload" u WHERE u."workspaceId" = ${workspaceId}::uuid AND u."kind" = 'font' AND ${OPEN_ASSET_UPLOAD}) AS "openFonts",
   EXISTS (SELECT 1 FROM "AssetUpload" u WHERE u."workspaceId" = ${workspaceId}::uuid AND ${STALE_ASSET_UPLOAD}) AS "hasStaleUploads"`;
       if (!row) throw new Error("Library storage unavailable");
@@ -499,6 +503,7 @@ function prismaAssetUploadTransaction(client: Tx, scope: BrandActorScope): Asset
       }
       return {
         clock: row.clock, usage: { usedBytes: Number(row.usedBytes), reservedBytes: Number(row.reservedBytes) },
+        storageOverrideBytes: row.storageOverride ? Number(row.storageOverride) : null,
         fontSlotsTaken: isFont ? row.openFonts + liveFonts : 0, hasStaleUploads: row.hasStaleUploads,
       };
     },

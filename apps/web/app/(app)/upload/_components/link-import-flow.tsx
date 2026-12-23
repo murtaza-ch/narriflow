@@ -16,19 +16,10 @@ import type { DrivePick } from "../_lib/google-drive-picker";
 import type { IngestStageStatus } from "../_lib/use-ingest-stream";
 import { CommitStep, type CommitStepResult } from "./commit-step";
 import { ConfigureStep } from "./configure-step";
+import type { PlanUsage } from "./source-card";
 
 /** The draft Step 2 (Configure) rehydrates, from `GET /api/ingest/:projectId/resume`. */
 export type { LinkResumeData };
-
-export interface UploadUsageSummary {
-  tier: string;
-  usedCredits: number;
-  reservedCredits: number;
-  remainingCredits: number;
-  limitCredits: number;
-  maxUploadSeconds: number;
-  renewsAt: Date | string;
-}
 
 interface LinkImportFlowProps {
   /** The upload form, filled from a Recipe; Commit edits it and Configure starts from it. */
@@ -43,7 +34,7 @@ interface LinkImportFlowProps {
     effectiveDefaultId: string | null;
   };
   brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
-  usageSummary: UploadUsageSummary;
+  usageSummary: PlanUsage;
   /** Present when the page mounted with `?project=<id>` — skips Step 1
    *  entirely and rehydrates Step 2 from the resumed draft. */
   resumeData: LinkResumeData | null;

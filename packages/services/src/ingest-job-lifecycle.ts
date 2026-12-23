@@ -98,6 +98,15 @@ export class IngestNotFailedError extends ExpectedDomainFailureError<"ingest_not
     });
   }
 }
+export class IngestAttemptSupersededError extends ExpectedDomainFailureError<"ingest_attempt_superseded"> {
+  constructor() {
+    super({
+      code: "ingest_attempt_superseded",
+      kind: "conflict",
+      message: "This import has a newer attempt. Refresh and retry that one.",
+    });
+  }
+}
 /** A Drive intake can't be retried: its sealed token is gone, so the person picks the file again. */
 export class IngestReselectRequiredError extends ExpectedDomainFailureError<"drive_token_expired"> {
   constructor() {
@@ -787,11 +796,30 @@ export class IngestJobLifecycle {
     projectId: string;
     workspaceId: string;
     actorUserId: string;
+    /** The attempt the caller was looking at; a newer one refuses the retry. */
+    expectedJobId?: string;
+    /** The ID the new attempt takes, so a caller that lost the answer gets it again. */
+    attemptId?: string;
   }): Promise<{
     queuedJobId: string;
     attemptsUsed: number;
     maxAttempts: number;
   }> {
+    // Ahead of every check: the attempt exists, so what has changed since cannot refuse it.
+    if (input.attemptId) {
+      const made = await this.deps.prisma.ingestJob.findFirst({
+        where: { id: input.attemptId, projectId: input.projectId, project: { workspaceId: input.workspaceId } },
+        select: { createdAt: true },
+      });
+      if (made)
+        return {
+          queuedJobId: input.attemptId,
+          attemptsUsed: await this.deps.prisma.ingestJob.count({
+            where: { projectId: input.projectId, createdAt: { lte: made.createdAt } },
+          }),
+          maxAttempts: MAX_INGEST_RETRY_ATTEMPTS,
+        };
+    }
     await this.deps.requireRetryActor(input.actorUserId, input.workspaceId);
     return this.deps.prisma.$transaction(async (tx) => {
       await requireExecutionAdmissionOpen(tx);
@@ -839,16 +867,18 @@ export class IngestJobLifecycle {
           kind: "missing",
           message: "Project not found.",
         });
+      const last = await tx.ingestJob.findFirst({
+        where: { projectId: input.projectId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      });
+      // Ahead of the status check: a newer attempt usually also means the Project is no longer failed.
+      if (input.expectedJobId && last && last.id !== input.expectedJobId) throw new IngestAttemptSupersededError();
       if (project.ingestStatus !== "failed") throw new IngestNotFailedError();
       const count = await tx.ingestJob.count({
         where: { projectId: input.projectId },
       });
       if (count >= MAX_INGEST_RETRY_ATTEMPTS)
         throw new IngestRetryLimitExceededError(MAX_INGEST_RETRY_ATTEMPTS);
-      const last = await tx.ingestJob.findFirst({
-        where: { projectId: input.projectId },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      });
       if (!last)
         throw new ExpectedDomainFailureError({
           code: "ingest_retry_source_not_found",
@@ -860,6 +890,7 @@ export class IngestJobLifecycle {
         data: { ingestStatus: "queued", ingestErrorCode: null },
       });
       const job = await this.enqueue(tx, {
+        id: input.attemptId,
         projectId: input.projectId,
         jobType: last.jobType,
         payload: last.payload as Prisma.InputJsonValue,

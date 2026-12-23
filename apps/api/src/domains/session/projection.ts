@@ -36,6 +36,24 @@ export async function readMemberships(
   return projectMemberships(reads, await reads.listUserWorkspaces(userId));
 }
 
+/**
+ * The memberships a support session lists: its one Workspace, as the viewer it
+ * reads as. The customer's other Workspaces are never read into an answer, so
+ * no avatar of theirs is signed.
+ */
+export async function readSupportMemberships(
+  reads: MembershipReads,
+  actor: { actorUserId: string; workspaceId: string; role: WorkspaceSummary["role"] },
+): Promise<WorkspaceSummary[]> {
+  const listed = await reads.listUserWorkspaces(actor.actorUserId);
+  return projectMemberships(
+    reads,
+    listed
+      .filter(({ workspace }) => workspace.id === actor.workspaceId)
+      .map((entry) => ({ ...entry, role: actor.role })),
+  );
+}
+
 /** The wire shape of memberships already read. The listing proves access to each avatar. */
 export async function projectMemberships(
   reads: Pick<MembershipReads, "workspaceService">,
@@ -62,11 +80,15 @@ export function toUsage(summary: Awaited<ReturnType<typeof projectService.getUsa
     usedCredits: summary.usedCredits,
     reservedCredits: summary.reservedCredits,
     limitCredits: summary.limitCredits,
+    planCredits: summary.planCredits,
+    grantedCredits: summary.grantedCredits,
     remainingCredits: summary.remainingCredits,
     periodStart: summary.periodStart.toISOString(),
     renewsAt: summary.renewsAt.toISOString(),
     inFlight: summary.inFlight,
     inFlightLimit: summary.inFlightLimit,
     maxUploadSeconds: summary.maxUploadSeconds,
+    socialDestinations: summary.socialDestinations,
+    libraryStorageBytes: summary.libraryStorageBytes,
   };
 }

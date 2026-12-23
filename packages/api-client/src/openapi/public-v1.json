@@ -77,7 +77,17 @@
               "limitCredits": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Credits the plan includes each UTC month"
+                "description": "Credits this Workspace has each UTC month, including any granted for this month"
+              },
+              "planCredits": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Credits the plan itself includes each UTC month"
+              },
+              "grantedCredits": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Extra credits granted for this month, already counted in limitCredits"
               },
               "remainingCredits": {
                 "type": "integer",
@@ -102,12 +112,22 @@
               "inFlightLimit": {
                 "type": "integer",
                 "exclusiveMinimum": 0,
-                "description": "Videos the plan may process at once"
+                "description": "Videos the Workspace may process at once"
               },
               "maxUploadSeconds": {
                 "type": "integer",
                 "minimum": 0,
                 "description": "Per-video duration limit"
+              },
+              "socialDestinations": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Social accounts the Workspace can publish to"
+              },
+              "libraryStorageBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Asset Library storage in bytes"
               }
             },
             "required": [
@@ -115,12 +135,16 @@
               "usedCredits",
               "reservedCredits",
               "limitCredits",
+              "planCredits",
+              "grantedCredits",
               "remainingCredits",
               "periodStart",
               "renewsAt",
               "inFlight",
               "inFlightLimit",
-              "maxUploadSeconds"
+              "maxUploadSeconds",
+              "socialDestinations",
+              "libraryStorageBytes"
             ],
             "additionalProperties": false
           }

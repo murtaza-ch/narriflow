@@ -12,9 +12,19 @@ import {
   type ApiDomainRoutes,
   type ApiWebhookRoutes,
 } from "./domains";
-import { createAdminRoutes, type AdminDependencies } from "./http/admin";
-import { createRouteApp, installRequestPolicy, requireAdmissionDeclaration } from "./http/admission";
-import { apiSecurityHeaders, firstPartyCors, firstPartyRefusalHeaders } from "./http/cors";
+import {
+  createRouteApp,
+  installRequestPolicy,
+  requireAdmissionDeclaration,
+  supportSessionGate,
+  terminalMiddleware,
+} from "./http/admission";
+import {
+  ADMIN_CORS_ALLOWED_HEADERS,
+  apiSecurityHeaders,
+  firstPartyCors,
+  firstPartyRefusalHeaders,
+} from "./http/cors";
 import { drainGate } from "./http/drain";
 import type { ApiEnv } from "./http/env";
 import {
@@ -23,6 +33,7 @@ import {
   errorEnvelopeMiddleware,
 } from "./http/errors";
 import { ipRateLimit, limitRequestEnvelope, RATE_TIERS, trustedIngressIp } from "./http/limits";
+import type { RateLimitCheck } from "./http/request-policy";
 import { socketAddress } from "./server-hooks";
 import { apiRequestId, requestObserver } from "./http/logging";
 import { requireJsonContentType } from "./http/route";
@@ -43,8 +54,10 @@ export interface ApiAppDependencies {
   mcp: AnyRoutes;
   progressSocket: AnyRoutes;
   execution: AnyRoutes;
-  /** Reserved staff area at `/api/admin`; ships no operations. */
-  admin: AdminDependencies;
+  /** Staff routes, one chained app per resource, mounted at `/api/admin` in their own chain. */
+  admin: readonly AnyRoutes[];
+  /** The limiter of the anonymous ingress routes (readiness, CSP reports). */
+  ingressRateLimit(input: { key: string; limit: number; windowSeconds: number }): Promise<RateLimitCheck>;
 }
 
 /**
@@ -56,11 +69,14 @@ export interface ApiAppDependencies {
  * 2. liveness/readiness, webhooks (1 MiB, raw bytes; the ElevenLabs result
  *    declares its own `providerResult` class), REST v1 and MCP, each
  *    with its own credential model and error envelope;
- * 3. the first-party chain (CORS, error envelope, per-route body limit, JSON
+ * 3. the admin chain for `/api/admin/*` (the same middleware with the admin
+ *    origin's CORS, ending in its own 404), before the first-party chain so
+ *    that no first-party handler ever answers there;
+ * 4. the first-party chain (CORS, error envelope, per-route body limit, JSON
  *    content type, Authenticated Request Policy, fail-closed admission) around
  *    the domain apps.
  *
- * A route in the first-party chain without an admission declaration is refused
+ * A route in either chain without an admission declaration is refused
  * before its handler runs; unknown paths answer a JSON 404.
  */
 export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
@@ -71,10 +87,11 @@ export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
   app.use("*", apiRequestId());
   app.use("*", requestObserver({ skipRoutes: ["/api/health", "/api/ready"] }));
   app.use("*", apiSecurityHeaders({ production: config.nodeEnv === "production" }));
-  const refusalHeaders = firstPartyRefusalHeaders(config.corsAllowedOrigins);
+  const refusalHeaders = firstPartyRefusalHeaders(config.corsAllowedOrigins, config.adminOrigin);
   app.use("*", drainGate({ isDraining: deps.health.isDraining, isFenced: () => deps.health.admissionState?.() === "fenced", refusalHeaders }));
   app.use("*", limitRequestEnvelope(refusalHeaders));
   app.use("*", ingressCeiling(refusalHeaders));
+  app.use("*", supportSessionGate(refusalHeaders));
   app.onError(apiErrorHandler);
   app.notFound(apiNotFoundHandler);
 
@@ -83,7 +100,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
     prefix: "ready",
     tier: "publicRead",
     clientIp: (c) => trustedIngressIp(c.req.raw.headers, { trustedHeader: config.trustedClientIpHeader, socketAddress: socketAddress(c) }),
-    rateLimit: deps.admin.rateLimit,
+    rateLimit: deps.ingressRateLimit,
   }));
   app.route("/api", createHealthRoutes(deps.health));
 
@@ -98,7 +115,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
   app.route("/api", createRouteApp(platformAdmission).post("/csp-report", (c) => handleCspReport(c.req.raw, {
     allow: async () => {
       try {
-        const check = await deps.admin.rateLimit({
+        const check = await deps.ingressRateLimit({
           key: `csp-report:${trustedIngressIp(c.req.raw.headers, { trustedHeader: config.trustedClientIpHeader, socketAddress: socketAddress(c) })}`,
           ...RATE_TIERS.publicRead,
         });
@@ -118,6 +135,23 @@ export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
   app.route("/api", deps.progressSocket);
   app.route("/api", deps.execution);
 
+  if (config.adminOrigin) {
+    const admin = new Hono<ApiEnv>();
+    admin.use("/admin/*", firstPartyCors({ allowedOrigins: [config.adminOrigin], allowedHeaders: ADMIN_CORS_ALLOWED_HEADERS }));
+    admin.use("/admin/*", errorEnvelopeMiddleware());
+    admin.use("/admin/*", routeBodyLimit("control"));
+    admin.use("/admin/*", requireJsonContentType());
+    admin.use("/admin/*", installRequestPolicy(deps.policyRuntime));
+    admin.use("/admin/*", requireAdmissionDeclaration());
+    for (const resource of deps.admin) {
+      admin.route("/", resource);
+    }
+    admin.all("/admin/*", terminalMiddleware(async (c) => apiNotFoundHandler(c)));
+    app.route("/api", admin);
+  } else {
+    app.all("/api/admin/*", apiNotFoundHandler);
+  }
+
   const firstParty = new Hono<ApiEnv>();
   firstParty.use("*", firstPartyCors({ allowedOrigins: config.corsAllowedOrigins }));
   firstParty.use("*", errorEnvelopeMiddleware());
@@ -125,7 +159,6 @@ export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
   firstParty.use("*", requireJsonContentType());
   firstParty.use("*", installRequestPolicy(deps.policyRuntime));
   firstParty.use("*", requireAdmissionDeclaration());
-  firstParty.route("/admin", createAdminRoutes(deps.admin).app);
   for (const domain of FIRST_PARTY_DOMAINS) {
     firstParty.route("/", deps.domains[domain]);
   }

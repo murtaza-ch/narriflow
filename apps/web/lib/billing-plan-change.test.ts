@@ -56,6 +56,17 @@ describe("plan change review", () => {
     }
   });
 
+  test("a staff raise follows the Workspace to a plan that has the limit, not to one without it", () => {
+    const scheduled = { ...quote, kind: "scheduled" as const, amountDue: 0 };
+    const raised = { socialDestinations: 40, libraryStorageBytes: 500 * GIB };
+    const library = { usedBytes: 300 * GIB, fonts: 0 };
+    const toPro = planChangeQuotePresentation({ ...scheduled, tier: "pro" }, null, "business", library, raised).body;
+    expect(toPro).toContain("Only your 40 oldest connected accounts can publish.");
+    expect(toPro).not.toContain("you can't add files");
+    expect(planChangeNeedsLibraryFigures("business", "pro", raised)).toBe(true); // Pro still has fewer fonts.
+    expect(planChangeQuotePresentation({ ...scheduled, tier: "creator" }, null, "pro", null, raised).body).toContain("Only your 40 oldest");
+  });
+
   describe("Business to Pro names what the Asset library holds over Pro's caps", () => {
     const toPro = (library: { usedBytes: number; fonts: number } | null) =>
       planChangeQuotePresentation({ ...quote, kind: "scheduled", amountDue: 0 }, null, "business", library).body;

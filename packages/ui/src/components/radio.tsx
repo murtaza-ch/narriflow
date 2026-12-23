@@ -36,7 +36,7 @@ export interface RadioProps extends ChakraRadioGroup.ItemProps {
 }
 
 /**
- * Blueline Radio item — border.control circle, accent.solid dot when checked.
+ * Blueline Radio item — border.control circle, filled with accent.solid when checked.
  */
 export const Radio = React.forwardRef<HTMLDivElement, RadioProps>(
   function Radio(props, ref) {
@@ -51,25 +51,12 @@ export const Radio = React.forwardRef<HTMLDivElement, RadioProps>(
         {...rest}
       >
         <ChakraRadioGroup.ItemHiddenInput {...inputProps} />
-        <ChakraRadioGroup.ItemControl
-          boxSize="4"
-          borderRadius="full"
-          borderWidth="1px"
+        <ChakraRadioGroup.ItemIndicator
           borderColor="border.control"
           bg="bg.panel"
-          display="inline-flex"
-          alignItems="center"
-          justifyContent="center"
-          transition="border-color 120ms ease"
-          _checked={{ borderColor: "accent.solid" }}
+          _checked={{ borderColor: "accent.solid", bg: "accent.solid" }}
           _disabled={{ borderColor: "border", bg: "bg.muted" }}
-        >
-          <ChakraRadioGroup.ItemIndicator
-            boxSize="2"
-            borderRadius="full"
-            bg="accent.solid"
-          />
-        </ChakraRadioGroup.ItemControl>
+        />
         {children != null ? (
           <ChakraRadioGroup.ItemText
             fontSize="13.5px"

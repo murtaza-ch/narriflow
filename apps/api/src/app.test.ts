@@ -93,7 +93,7 @@ describe("ingress", () => {
     expect(probes).toBe(1);
 
     const keys: string[] = [];
-    const limited = createInventoryApp({ admin: { rateLimit: async ({ key }) => { keys.push(key); return { allowed: false, retryAfterSeconds: 30 } as never; } } });
+    const limited = createInventoryApp({ ingressRateLimit: async ({ key }) => { keys.push(key); return { allowed: false, retryAfterSeconds: 30 } as never; } });
     const refused = await limited.request("/api/ready");
     expect(refused.status).toBe(429);
     expect(keys).toEqual([expect.stringMatching(/^ready:/)]);
@@ -149,9 +149,12 @@ describe("ingress", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  test("the staff area exists and answers 401 to an anonymous caller", async () => {
-    const response = await createInventoryApp().request("/api/admin/anything", { headers: { origin: WEB } });
-    expect(response.status).toBe(401);
+  test("the staff area answers the admin origin only, and 401 to an anonymous caller", async () => {
+    const app = createInventoryApp();
+    const anonymous = await app.request("/api/admin/session", { headers: { origin: "http://localhost:3001" } });
+    expect(anonymous.status).toBe(401);
+    const fromWeb = await app.request("/api/admin/session", { headers: { origin: WEB } });
+    expect(fromWeb.status).toBe(403);
   });
 });
 

@@ -1,3 +1,4 @@
+import { createAdminDomainRoutes } from "./domains/admin";
 import type { WorkerInvocation } from "./worker";
 import { readServiceEnvironment, type ServiceEnvironment } from "@narriflow/services/runtime-environment";
 import {
@@ -155,11 +156,16 @@ export function createProductionApp(config: ApiConfig, environment: ServiceEnvir
   const policyRuntime = createProductionRequestPolicyRuntime({
     authenticate: createBearerAuthenticator({
       client: clerkClient,
-      authorizedParties: config.clerk.authorizedParties,
+      // Admin tokens verify here; `actorsFor` keeps them out of every customer admission.
+      authorizedParties: [
+        ...config.clerk.authorizedParties,
+        ...(config.adminOrigin ? [config.adminOrigin] : []),
+      ],
       jwtKey,
     }),
     clerkClient,
     staffAllowlist: config.staffAllowlist,
+    adminOrigin: config.adminOrigin,
   });
 
   return createApiApp({
@@ -172,8 +178,7 @@ export function createProductionApp(config: ApiConfig, environment: ServiceEnvir
     }),
     domains: createDomainRoutes(config),
     ...createExternalRoutes(config, clerkClient, runInRequestScope, jwtKey),
-    admin: {
-      rateLimit: ({ key, limit, windowSeconds }) => checkRateLimit(key, limit, windowSeconds),
-    },
+    admin: createAdminDomainRoutes(config),
+    ingressRateLimit: ({ key, limit, windowSeconds }) => checkRateLimit(key, limit, windowSeconds),
   });
 }

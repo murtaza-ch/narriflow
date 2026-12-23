@@ -13,6 +13,6 @@ export function checkoutReturnWorkspace(
 ): string | null {
   let saved: string | null = null;
   try { saved = browserStorage()?.getItem(key(userId, pendingId)) ?? null; } catch { /* Storage is optional. */ }
-  const available = items.filter((item) => item.id !== pendingId && item.status !== "pending_payment");
+  const available = items.filter((item) => item.id !== pendingId && item.status !== "pending_payment" && item.status !== "suspended");
   return available.find((item) => item.id === saved)?.id ?? available.find((item) => item.isPersonal)?.id ?? available[0]?.id ?? null;
 }

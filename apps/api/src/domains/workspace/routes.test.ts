@@ -95,6 +95,7 @@ function deps(over: Partial<WorkspaceRouteDeps> = {}) {
     listUserWorkspaces: mock(async () => [
       { role: "owner", workspace: { id: WORKSPACE, name: "Team", avatarStorageKey: null, personalOwnerUserId: null, status: "active", pricingTier: "business" } },
     ]),
+    notices: { read: mock(async () => ({ flags: { "web.announcements": true }, announcements: [] })) },
     sendEmail: mock(async () => ({ sent: true })),
     webOrigin: WEB,
     ...over,
@@ -119,6 +120,16 @@ const headers = (extra: Record<string, string> = {}) => ({
 
 const send = (routeApp: ReturnType<typeof app>, method: string, path: string, body?: unknown, extra: Record<string, string> = {}) =>
   routeApp.request(`/api${path}`, { method, headers: headers(extra), body: body === undefined ? undefined : JSON.stringify(body) });
+
+describe("notices", () => {
+  test("are resolved for the selected Workspace and its plan", async () => {
+    const d = deps();
+    const response = await send(app(d), "GET", "/workspace/notices");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ flags: { "web.announcements": true }, announcements: [] });
+    expect(d.notices.read).toHaveBeenCalledWith({ id: WORKSPACE, tier: "business" });
+  });
+});
 
 describe("selection and capability", () => {
   test("a removed selection is refused before any service runs, never redirected to another Workspace", async () => {

@@ -2697,28 +2697,125 @@ describe("Workspace Billing below-Business member restriction", () => {
 
   test("the projection rule restricts only member-holding Workspaces below Business", () => {
     for (const tier of ["free", "creator", "pro", "business"] as const) {
-      expect(
-        projectWorkspaceAccessStatus({
-          tier,
-          hasNonOwnerMembers: false,
-          awaitingFirstPayment: false,
-        }),
-      ).toBe("active");
-      expect(
-        projectWorkspaceAccessStatus({
-          tier,
-          hasNonOwnerMembers: true,
-          awaitingFirstPayment: false,
-        }),
-      ).toBe(tier === "business" ? "active" : "restricted");
+      const facts = { tier, awaitingFirstPayment: false, suspendedAt: null };
+      expect(projectWorkspaceAccessStatus({ ...facts, hasNonOwnerMembers: false })).toBe("active");
+      expect(projectWorkspaceAccessStatus({ ...facts, hasNonOwnerMembers: true })).toBe(
+        tier === "business" ? "active" : "restricted",
+      );
     }
-    expect(
-      projectWorkspaceAccessStatus({
-        tier: "free",
+  });
+
+  test("precedence is closed, pending payment, suspended, restricted, active", () => {
+    const at = new Date("2026-10-26T10:00:00.000Z");
+    // [stored status, awaiting first payment, suspended, members on Free, projected]
+    const table = [
+      ["closed", true, true, true, "closed"],
+      ["closed", true, true, false, "closed"],
+      ["closed", true, false, true, "closed"],
+      ["closed", true, false, false, "closed"],
+      ["closed", false, true, true, "closed"],
+      ["closed", false, true, false, "closed"],
+      ["closed", false, false, true, "closed"],
+      ["closed", false, false, false, "closed"],
+      ["active", true, true, true, "pending_payment"],
+      ["active", true, true, false, "pending_payment"],
+      ["active", true, false, true, "pending_payment"],
+      ["active", true, false, false, "pending_payment"],
+      ["active", false, true, true, "suspended"],
+      ["active", false, true, false, "suspended"],
+      ["active", false, false, true, "restricted"],
+      ["active", false, false, false, "active"],
+      // A stored "suspended" never outlives the suspension.
+      ["suspended", false, false, true, "restricted"],
+      ["suspended", false, false, false, "active"],
+    ] as const;
+    for (const [currentStatus, awaitingFirstPayment, suspended, hasNonOwnerMembers, projected] of table) {
+      expect(
+        projectWorkspaceAccessStatus({
+          tier: "free",
+          currentStatus,
+          awaitingFirstPayment,
+          suspendedAt: suspended ? at : null,
+          hasNonOwnerMembers,
+        }),
+      ).toBe(projected);
+    }
+  });
+});
+
+describe("Workspace Billing during a staff suspension", () => {
+  const workspaceId = "workspace-suspended";
+  const now = new Date("2026-10-26T10:00:00.000Z");
+
+  function suspendedWorld(initial: { pricingTier: PricingTier; priceId: string }) {
+    const store = createInMemoryWorkspaceBillingStore([
+      {
+        workspaceId,
+        personal: false,
         hasNonOwnerMembers: true,
-        awaitingFirstPayment: true,
-      }),
-    ).toBe("pending_payment");
+        pricingTier: initial.pricingTier,
+        status: "suspended",
+        suspendedAt: new Date("2026-10-25T10:00:00.000Z"),
+        providerCustomerId: `cus_${workspaceId}`,
+      },
+    ]);
+    const provider = { priceId: initial.priceId, status: "active" };
+    const billing = createWorkspaceBillingModule({
+      catalog,
+      store,
+      provider: {
+        verifyDelivery: () => {
+          throw new Error("not used");
+        },
+        retrieveCurrentState: async () => ({
+          customerId: `cus_${workspaceId}`,
+          ownership: { kind: "verified", workspaceId },
+          subscriptions: [
+            subscription({
+              id: "sub_suspended",
+              status: provider.status,
+              items: [{ id: "si_base", priceId: provider.priceId, quantity: 1 }],
+            }),
+          ],
+        }),
+      },
+      clock: { now: () => now },
+      diagnostics: { record: () => undefined },
+    });
+    const reconcile = async () => {
+      await reconcileAccount(store, billing, workspaceId, now);
+      return (await store.readProjection(workspaceId))!;
+    };
+    return { store, billing, provider, reconcile };
+  }
+
+  test("a plan change keeps it suspended and offers no billing action", async () => {
+    const world = suspendedWorld({ pricingTier: "business", priceId: "price_pro_monthly" });
+
+    expect(await world.reconcile()).toMatchObject({ pricingTier: "pro", status: "suspended" });
+    const result = await world.billing.reconcileCurrentState(workspaceId);
+    expect(result.view.actions).toEqual([]);
+    expect(workspaceAllowsCapability({ role: "owner", status: "suspended" }, "billing.manage")).toBe(false);
+  });
+
+  test("an ended subscription keeps it suspended", async () => {
+    const world = suspendedWorld({ pricingTier: "pro", priceId: "price_pro_monthly" });
+    await world.reconcile();
+    world.provider.status = "canceled";
+
+    expect(await world.reconcile()).toMatchObject({ pricingTier: "free", status: "suspended" });
+  });
+
+  test("unsuspending projects from the plan held then, not the plan held before", async () => {
+    const downgraded = suspendedWorld({ pricingTier: "business", priceId: "price_pro_monthly" });
+    await downgraded.reconcile();
+    downgraded.store.setSuspendedAt(workspaceId, null);
+    expect(await downgraded.store.readProjection(workspaceId)).toMatchObject({ status: "restricted" });
+
+    const upgraded = suspendedWorld({ pricingTier: "pro", priceId: "price_business_monthly" });
+    await upgraded.reconcile();
+    upgraded.store.setSuspendedAt(workspaceId, null);
+    expect(await upgraded.store.readProjection(workspaceId)).toMatchObject({ status: "active" });
   });
 });
 

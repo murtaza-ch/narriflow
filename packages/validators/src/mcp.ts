@@ -100,13 +100,17 @@ export const mcpWorkspaceUsageResultSchema = z.strictObject({
   tier: z.string().max(30),
   usedCredits: z.number().int().nonnegative().describe("Credits settled this UTC month. One credit is one started minute of source video, per video"),
   reservedCredits: z.number().int().nonnegative().describe("Credits held for videos still importing"),
-  limitCredits: z.number().int().nonnegative().describe("Credits the plan includes each UTC month"),
+  limitCredits: z.number().int().nonnegative().describe("Credits this Workspace has each UTC month, including any granted for this month"),
+  planCredits: z.number().int().nonnegative().describe("Credits the plan itself includes each UTC month"),
+  grantedCredits: z.number().int().nonnegative().describe("Extra credits granted for this month, already counted in limitCredits"),
   remainingCredits: z.number().int().nonnegative().describe("Credits available for new videos this month"),
   periodStart: date.describe("Start of the UTC month these credits belong to"),
   renewsAt: date.describe("When the next month's credits become available (UTC); unused credits don't roll over"),
   inFlight: z.number().int().nonnegative().describe("Videos currently processing"),
-  inFlightLimit: z.number().int().positive().describe("Videos the plan may process at once"),
+  inFlightLimit: z.number().int().positive().describe("Videos the Workspace may process at once"),
   maxUploadSeconds: z.number().int().nonnegative().describe("Per-video duration limit"),
+  socialDestinations: z.number().int().nonnegative().describe("Social accounts the Workspace can publish to"),
+  libraryStorageBytes: z.number().int().nonnegative().describe("Asset Library storage in bytes"),
 });
 export const moreMomentsSchema = z.number().int().nonnegative().describe("Good moments found past the clip limit that a person can still add as clips in Narriflow");
 export const mcpClipsResultSchema = z.strictObject({ items: z.array(clipViewSchema).max(50), nextCursor: z.string().nullable(), moreMoments: moreMomentsSchema });

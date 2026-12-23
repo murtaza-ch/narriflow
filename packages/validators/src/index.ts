@@ -27,6 +27,7 @@ export * from "./content-pack";
 export * from "./dub-plan";
 export * from "./dubbing";
 export * from "./edit-ranges";
+export * from "./feature-flags";
 export * from "./editor-document";
 export * from "./error-messages";
 export * from "./execution";

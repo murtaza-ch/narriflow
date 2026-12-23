@@ -55,7 +55,7 @@ function gate() {
 }
 
 /** A Workspace's state, the storage lock as a FIFO mutex, and the injected storage. */
-function world(options: { usedBytes?: number; fontSlots?: number } = {}) {
+function world(options: { usedBytes?: number; fontSlots?: number; storageOverrideBytes?: number } = {}) {
   const state = {
     now: T0,
     uploads: new Map<string, AssetUploadRow>(),
@@ -102,6 +102,7 @@ function world(options: { usedBytes?: number; fontSlots?: number } = {}) {
         clock: async () => new Date(state.now),
         offerSnapshot: async (isFont) => ({
           clock: new Date(state.now), usage: usage(), hasStaleUploads: [...state.uploads.values()].some(stale),
+          storageOverrideBytes: options.storageOverrideBytes ?? null,
           fontSlotsTaken: isFont ? (options.fontSlots ?? 0) + [...state.uploads.values()].filter((row) => row.kind === "font" && open(row)).length : 0,
         }),
         async sweepExpired() { log.push("sweep"); for (const [id, row] of state.uploads) if (stale(row)) state.uploads.delete(id); },
@@ -216,6 +217,16 @@ describe("offer", () => {
     } });
     expect(env.state.uploads.size).toBe(1);
     expect(env.state.cleanup.length).toBe(1);
+  });
+
+  test("a staff override raises the storage limit, and only raises it", async () => {
+    const raised = world({ usedBytes: PRO_LIMIT, storageOverrideBytes: PRO_LIMIT + GIB });
+    await offered(raised, png(MIB));
+    expect(await raised.service.offer(scopeOn(), png(GIB, FP(2))).catch((caught) => caught)).toMatchObject({
+      code: "asset_library_storage_full", details: { limitBytes: PRO_LIMIT + GIB },
+    });
+    const below = world({ usedBytes: PRO_LIMIT - GIB, storageOverrideBytes: GIB });
+    await offered(below, png(MIB));
   });
 
   test("an offer that exactly fills the limit is accepted", async () => {
@@ -656,7 +667,7 @@ describe("the Prisma store", () => {
         if (text.includes("FOR SHARE")) { statements.push("workspace"); return [{ id: WORKSPACE }]; }
         if (text.includes("AS \"hasStaleUploads\"")) {
           statements.push("offer snapshot");
-          return [{ clock: new Date(T0), usedBytes: 0n, reservedBytes: 0n, openFonts: 0, hasStaleUploads: options.hasStaleUploads ?? false }];
+          return [{ clock: new Date(T0), usedBytes: 0n, reservedBytes: 0n, storageOverride: null, openFonts: 0, hasStaleUploads: options.hasStaleUploads ?? false }];
         }
         if (text.includes("AS \"now\"")) { statements.push("clock"); return [{ now: new Date(T0) }]; }
         if (text.includes("FOR UPDATE")) { statements.push("row for update"); return options.upload ? [{ id: options.upload.id }] : []; }

@@ -18,7 +18,8 @@
       "!packages/db/generated",
       "!.agents/skills",
       "!**/*.pen",
-      "!packages/mcp-core/src/mcp-apps/v2/app-script.ts"
+      "!packages/mcp-core/src/mcp-apps/v2/app-script.ts",
+      "!apps/admin/src/routeTree.gen.ts"
     ]
   },
   "formatter": {
@@ -67,7 +68,8 @@
   "overrides": [
     {
       "includes": [
-        "apps/web/**"
+        "apps/web/**",
+        "apps/admin/**"
       ],
       "linter": {
         "rules": {
@@ -76,12 +78,12 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@narriflow/services": "The web app is a client of the API: it must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
-                  "@narriflow/db": "The web app is a client of the API: it must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
-                  "@narriflow/auth": "The web app is a client of the API: it must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
-                  "@narriflow/mcp-core": "The web app is a client of the API: it must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
-                  "@narriflow/email": "The web app is a client of the API: it must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
-                  "@narriflow/api": "The web app is a client of the API: it must not import backend packages. Use @narriflow/api-client and @narriflow/validators."
+                  "@narriflow/services": "Browser apps are clients of the API: they must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
+                  "@narriflow/db": "Browser apps are clients of the API: they must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
+                  "@narriflow/auth": "Browser apps are clients of the API: they must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
+                  "@narriflow/mcp-core": "Browser apps are clients of the API: they must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
+                  "@narriflow/email": "Browser apps are clients of the API: they must not import backend packages. Use @narriflow/api-client and @narriflow/validators.",
+                  "@narriflow/api": "Browser apps are clients of the API: they must not import backend packages. Use @narriflow/api-client and @narriflow/validators."
                 },
                 "patterns": [
                   {
@@ -93,7 +95,7 @@
                       "@narriflow/email/*",
                       "@narriflow/api/*"
                     ],
-                    "message": "The web app is a client of the API: it must not import backend packages. Use @narriflow/api-client and @narriflow/validators."
+                    "message": "Browser apps are clients of the API: they must not import backend packages. Use @narriflow/api-client and @narriflow/validators."
                   }
                 ]
               }

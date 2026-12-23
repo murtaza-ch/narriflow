@@ -14,6 +14,7 @@ export {
 export {
   claimWebhookDelivery,
   ClerkEmailConflictError,
+  AccountSuspendedError,
   ClerkIdentityDeletedError,
   getAppUserByClerkId,
   getAppUserForClerkIdentity,
@@ -29,10 +30,18 @@ export {
 } from "./identity";
 export {
   parseStaffAllowlist,
-  resolvePlatformActor,
-  type PlatformActor,
+  resolveStaffActor,
+  staffDirectory,
+  type StaffAccount,
+  type StaffActor,
   type StaffAllowlist,
+  type StaffDirectory,
 } from "./staff";
+export {
+  supportSessionDirectory,
+  type SupportSessionDirectory,
+  type SupportSessionRecord,
+} from "./support-session";
 export {
   verifyClerkWebhook,
   type ClerkWebhookEvent,

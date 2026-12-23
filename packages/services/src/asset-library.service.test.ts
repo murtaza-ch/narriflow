@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PrismaClient } from "@prisma/client";
-import { encodeAssetLibraryCursor } from "@narriflow/validators";
+import { encodeAssetLibraryCursor, planLimits, resolvePricingTier } from "@narriflow/validators";
 import {
   AssetLibraryReadError,
   AssetLibraryService,
@@ -51,6 +51,7 @@ function memoryStore(rows: AssetLibraryMediaRecord[], fonts: Array<AssetLibraryF
     },
     async usage() { return { usedBytes: 5_000, reservedBytes: 700 }; },
     async fontCount() { return fonts.length; },
+    async storageLimitBytes(scope) { return planLimits(resolvePricingTier(scope.pricingTier)).libraryStorageBytes; },
   };
   return { store, calls };
 }

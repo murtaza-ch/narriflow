@@ -24,11 +24,12 @@ export function workspaceProgressHubFor(runtime: ApiRuntime): WorkspaceProgressH
  * that socket is known to be down, for `liveRead`.
  */
 export function useWorkspaceProgress(runtime: ApiRuntime, scope: WorkspaceScope | null, enabled = true): boolean {
-  const [down, setDown] = useState(false);
+  // A support session opens no socket, so its live reads poll as they do when the socket is down.
+  const [down, setDown] = useState(runtime.viewOnly);
   const userId = scope?.userId ?? null;
   const workspaceId = scope?.workspaceId ?? null;
   useEffect(() => {
-    if (!enabled || userId === null || workspaceId === null) return;
+    if (runtime.viewOnly || !enabled || userId === null || workspaceId === null) return;
     const unsubscribe = workspaceProgressHubFor(runtime).subscribe({ userId, workspaceId }, setDown);
     return () => {
       unsubscribe();
@@ -72,7 +73,7 @@ export function useProgressStream(
   const workspaceId = scope?.workspaceId ?? null;
 
   useEffect(() => {
-    if (!enabled || userId === null || workspaceId === null || projectId === null) return;
+    if (runtime.viewOnly || !enabled || userId === null || workspaceId === null || projectId === null) return;
     return progressHubFor(runtime).subscribe({ userId, workspaceId }, projectId, {
       sinceSeq: latest.current.sinceSeq ?? 0,
       onEvent: (event) => latest.current.onEvent?.(event),

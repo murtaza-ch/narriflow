@@ -55,6 +55,8 @@ export interface IntegrationMutation {
 	onReplay?: () => void;
 	/** A validated Completion Callback URL, for commands that start work. */
 	callback?: { url: URL };
+	/** Set by a server continuation of work accepted earlier, never by a transport. See `ActorCheck`. */
+	acceptedWork?: boolean;
 }
 
 /** Registers a Completion Callback in the acceptance transaction. Its

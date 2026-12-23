@@ -32,6 +32,7 @@ export function Toaster() {
             position="relative"
             overflow="hidden"
             bg="bg.panel"
+            color="fg"
             borderRadius="l3"
             borderWidth="0"
             boxShadow="cardHover"
@@ -64,7 +65,7 @@ export function Toaster() {
               )}
             </Stack>
             {toast.action && (
-              <Toast.ActionTrigger>{toast.action.label}</Toast.ActionTrigger>
+              <Toast.ActionTrigger borderColor="border">{toast.action.label}</Toast.ActionTrigger>
             )}
             {toast.closable && <Toast.CloseTrigger />}
           </Toast.Root>

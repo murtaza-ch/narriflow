@@ -20,6 +20,14 @@ export const CORS_ALLOWED_HEADERS = [
   "X-Workspace-Id",
   "Idempotency-Key",
   "Campaign-Retry-Of",
+  "X-Support-Session",
+] as const;
+
+/** The dashboard is identity-only: no Workspace selection, no campaign headers. */
+export const ADMIN_CORS_ALLOWED_HEADERS = [
+  "Authorization",
+  "Content-Type",
+  "Idempotency-Key",
 ] as const;
 
 export const CORS_EXPOSED_HEADERS = [
@@ -43,12 +51,13 @@ export const CORS_EXPOSED_HEADERS = [
  */
 export function firstPartyCors(options: {
   allowedOrigins: readonly string[];
+  allowedHeaders?: readonly string[];
 }): MiddlewareHandler<ApiEnv> {
   const allowed = new Set(options.allowedOrigins);
   const policy = cors({
     origin: (origin) => (allowed.has(origin) ? origin : null),
     allowMethods: [...CORS_ALLOWED_METHODS],
-    allowHeaders: [...CORS_ALLOWED_HEADERS],
+    allowHeaders: [...(options.allowedHeaders ?? CORS_ALLOWED_HEADERS)],
     exposeHeaders: [...CORS_EXPOSED_HEADERS],
     maxAge: 600,
     credentials: false,
@@ -85,18 +94,30 @@ function isFirstPartyPath(pathname: string): boolean {
   );
 }
 
+const ADMIN_PREFIX = "/api/admin";
+
+function isAdminPath(pathname: string): boolean {
+  return pathname === ADMIN_PREFIX || pathname.startsWith(`${ADMIN_PREFIX}/`);
+}
+
 /**
  * Headers that make an ingress refusal (413/414/431 before routing, 503 while
  * draining) readable by an allowed first-party browser origin, so the typed
  * error and request ID reach the app instead of an opaque network failure.
  * Never added for other origins, other credential models (REST, MCP,
- * webhooks), or when no `Origin` is sent. Identity is not involved.
+ * webhooks), or when no `Origin` is sent. `/api/admin/*` answers to the admin
+ * origin only. Identity is not involved.
  */
-export function firstPartyRefusalHeaders(allowedOrigins: readonly string[]) {
-  const allowed = new Set(allowedOrigins);
+export function firstPartyRefusalHeaders(allowedOrigins: readonly string[], adminOrigin?: string | null) {
+  const web = new Set(allowedOrigins);
+  const admin = new Set(adminOrigin ? [adminOrigin] : []);
   return (request: Request): Record<string, string> => {
     const origin = request.headers.get("origin");
-    if (origin === null || !allowed.has(origin) || !isFirstPartyPath(new URL(request.url).pathname)) {
+    const { pathname } = new URL(request.url);
+    const [allowed, headers] = isAdminPath(pathname)
+      ? [admin, ADMIN_CORS_ALLOWED_HEADERS]
+      : [web, CORS_ALLOWED_HEADERS];
+    if (origin === null || !allowed.has(origin) || !isFirstPartyPath(pathname)) {
       return {};
     }
     return {
@@ -105,7 +126,7 @@ export function firstPartyRefusalHeaders(allowedOrigins: readonly string[]) {
       Vary: "Origin",
       ...(request.method === "OPTIONS" ? {
         "Access-Control-Allow-Methods": CORS_ALLOWED_METHODS.join(","),
-        "Access-Control-Allow-Headers": CORS_ALLOWED_HEADERS.join(","),
+        "Access-Control-Allow-Headers": headers.join(","),
         "Access-Control-Max-Age": "600",
       } : {}),
     };

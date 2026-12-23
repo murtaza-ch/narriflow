@@ -1,0 +1,5 @@
+/* The names the shared theme's font tokens read. */
+:root {
+  --font-geist-sans: "Geist Variable";
+  --font-geist-mono: "Geist Mono Variable";
+}

@@ -159,6 +159,8 @@ enum WorkspaceStatus {
   /// The owner's account was deleted and no admin could take the Workspace over.
   /// Terminal: no capability is allowed for any role and billing never changes it.
   closed
+  /// Staff suspended the Workspace. No capability is allowed for any role until it is lifted.
+  suspended
 }
 
 enum WebhookProvider {
@@ -690,6 +692,7 @@ model WorkflowRun {
   @@index([projectId, deploymentEpoch, status, errorCode, updatedAt, id], map: "WorkflowRun_source_cancellation_page_idx")
   @@index([contentPackId])
   @@index([status, updatedAt])
+  @@index([updatedAt, id])
 }
 
 enum RenderGroupStatus {
@@ -768,6 +771,7 @@ model RenderGroup {
   @@index([workflowRunId, deploymentEpoch, status, errorCode, updatedAt, id], map: "RenderGroup_source_cancellation_page_idx")
   // Raw partial index (not expressible in Prisma schema, see the 20261222130000_render_permits
   // migration): RenderGroup_capacity_waiters_idx, the groups waiting for a permit by run.
+  @@index([updatedAt, id])
 }
 
 /// One row per render slot, 1 to RENDER_MAX_ADMITTED_GROUPS. A permit is free when `groupId` is null
@@ -1062,6 +1066,7 @@ model IngestJob {
   @@index([status, generationHandoffRetryAt])
   @@index([projectId, status, createdAt])
   @@index([generationRunId])
+  @@index([updatedAt, id])
 }
 
 model WorkflowEvent {
@@ -1106,6 +1111,9 @@ model User {
   defaultBrandTemplateId          String?                          @db.Uuid
   defaultBrandProfileId           String?                          @db.Uuid
   deletedAt                       DateTime?
+  /// Set while staff have suspended the account. A suspended user is refused everywhere, including as staff.
+  suspendedAt                     DateTime?
+  suspensionReason                String?
   createdAt                       DateTime                         @default(now())
   updatedAt                       DateTime                         @updatedAt
   authIdentities                  AuthIdentity[]
@@ -1141,8 +1149,15 @@ model User {
   audioAssets                     AudioAsset[]
   audioAssetFavorites             AudioAssetFavorite[]
   publicationManualDecisions      PublicationManualDecision[]
+  staffMember                     StaffMember?
 
   @@index([createdAt])
+  @@index([lastSignInAt, id])
+  @@index([suspendedAt])
+  /// Trigram indexes for the dashboard's substring search.
+  @@index([primaryEmail(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([firstName(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([lastName(ops: raw("gin_trgm_ops"))], type: Gin)
 }
 
 /// A Clerk identity that Clerk has deleted. Clerk ids are never reused, so the
@@ -1163,6 +1178,9 @@ model Workspace {
   status                 WorkspaceStatus @default(active)
   /// When the daily closure page set `closed`. Null for every other status.
   closedAt               DateTime?
+  /// The staff suspension itself. `status` is projected from it, so billing updates keep the Workspace suspended.
+  suspendedAt            DateTime?
+  suspensionReason       String?
   /// When the closure inventory confirmed every key deleted, removed the rows that named them, listed every owner
   /// prefix empty and saw the subscription set not to renew. Null until then. An erasure is done from this field.
   closureCompletedAt     DateTime?
@@ -1236,9 +1254,15 @@ model Workspace {
   billingAccount             WorkspaceBillingAccount?
   outboundDeliveries         OutboundDelivery[]
   contentGenerations         ContentGeneration[]
+  creditGrants               WorkspaceCreditGrant[]
+  limitOverrides             WorkspaceLimitOverride[]
+  supportSessions            SupportSession[]
 
   @@index([ownerUserId])
   @@index([status, pricingTier])
+  @@index([createdAt, id])
+  @@index([name, id])
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Workspace_name_search_idx")
 }
 
 /// Where a closed Workspace's owner-prefix listing stands (retention policy T5b). Each maintenance step lists one page,
@@ -1317,6 +1341,11 @@ model WorkspaceBillingAccount {
   @@index([leaseExpiresAt])
   @@index([reconciliationEpoch, nextReconcileAt, id], map: "WorkspaceBillingAccount_recovery_page_idx")
   @@index([createdAt, id, reconciliationEpoch], map: "WorkspaceBillingAccount_restore_page_idx")
+  @@index([currentPeriodEndAt, id])
+  // The migration also says NULLS LAST, to match the list's keyset order.
+  @@index([lastVerifiedAt, id])
+  @@index([health, currentPeriodEndAt])
+  @@index([providerStatus, firstPastDueAt])
 }
 
 model WorkspaceCheckoutAttempt {
@@ -1973,6 +2002,7 @@ model ClipExport {
   @@index([workspaceId, createdAt(sort: Desc)])
   @@index([clipId, createdAt(sort: Desc)])
   @@index([status, updatedAt])
+  @@index([updatedAt, id])
 }
 
 model ClipExportVariant {
@@ -2765,6 +2795,8 @@ model ProcessingUsageReservation {
 
   @@index([workspaceId, periodStart, state])
   @@index([state, updatedAt])
+  @@index([workspaceId, createdAt, id])
+  @@index([actorUserId, createdAt, id])
 }
 
 model SceneTemplate {
@@ -3018,6 +3050,7 @@ model SocialPost {
   @@index([deploymentEpoch,standingGrantId,id])
   @@index([deploymentEpoch,id])
   @@index([createdAt,id], map: "SocialPost_restore_cursor_idx")
+  @@index([updatedAt, id])
 }
 
 model FrozenPublicationState {
@@ -3357,7 +3390,7 @@ model ProgramAnalyticsEvent {
   @@index([workspaceId, createdAt])
   @@index([projectId, createdAt])
   @@index([type, createdAt])
-  @@index([actorUserId])
+  @@index([actorUserId, createdAt, id])
   @@index([createdAt, id])
 }
 
@@ -4179,4 +4212,211 @@ model SpeechCleanupAnalysis {
   @@index([workspaceId, periodStart, state])
   @@index([state, expiresAt])
   @@index([clipId])
+}
+
+// --- Admin dashboard. Staff and target ids in audit rows are plain columns without foreign keys, so the
+// history outlives the accounts it names.
+
+enum StaffRole {
+  viewer
+  support
+  admin
+  owner
+}
+
+/// A dashboard user. Ids listed in `PLATFORM_STAFF_CLERK_USER_IDS` are Owner whether or not a row exists.
+model StaffMember {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @unique @db.Uuid
+  role          StaffRole
+  addedByUserId String?   @db.Uuid
+  disabledAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt, id])
+}
+
+enum AdminActionStatus {
+  /// Inserted before the action ran. A row left here has an unknown outcome.
+  started
+  succeeded
+  refused
+  failed
+}
+
+/// One row per staff action: the audit record and the idempotency receipt. Never holds request bodies,
+/// tokens or customer content.
+model AdminAuditEvent {
+  id             String            @id @default(uuid()) @db.Uuid
+  staffUserId    String            @db.Uuid
+  staffEmail     String
+  staffRole      StaffRole
+  action         String
+  targetType     String
+  /// A row id, a provider id or a flag key.
+  targetId       String
+  workspaceId    String?           @db.Uuid
+  reason         String?
+  idempotencyKey String
+  /// Binds the action, target and validated input, so a reused key with other input is refused.
+  inputHash      String
+  status         AdminActionStatus @default(started)
+  changes        Json?
+  /// What a replay of the same key returns.
+  result         Json?
+  errorCode      String?
+  requestId      String
+  /// Moves when an abandoned attempt is taken over, so only the latest attempt can finish the row.
+  startedAt      DateTime          @default(now())
+  finishedAt     DateTime?
+
+  @@unique([staffUserId, idempotencyKey])
+  @@index([startedAt, id])
+  @@index([targetType, targetId, startedAt, id])
+  @@index([workspaceId, startedAt, id])
+  @@index([staffUserId, startedAt, id])
+  @@index([action, startedAt, id])
+  @@index([requestId])
+}
+
+/// Extra credits for one UTC month, on top of the plan.
+model WorkspaceCreditGrant {
+  id                    String    @id @default(uuid()) @db.Uuid
+  workspaceId           String    @db.Uuid
+  /// UTC month start, the same key as `ProcessingUsageReservation.periodStart`.
+  periodStart           DateTime
+  credits               Int
+  reason                String
+  auditEventId          String    @unique @db.Uuid
+  createdAt             DateTime  @default(now())
+  revokedAt             DateTime?
+  revokedByAuditEventId String?   @db.Uuid
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, periodStart])
+  @@index([createdAt, id])
+}
+
+/// A limit raised above the plan's. The higher of the two applies.
+model WorkspaceLimitOverride {
+  id           String    @id @default(uuid()) @db.Uuid
+  workspaceId  String    @db.Uuid
+  limitKey     String
+  value        BigInt
+  expiresAt    DateTime?
+  reason       String
+  /// The action that wrote the current value.
+  auditEventId String    @unique @db.Uuid
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, limitKey])
+  @@index([updatedAt, id])
+}
+
+/// A staff member's view-only session as one member of one Workspace. Only the token's hash is stored.
+model SupportSession {
+  id           String    @id @default(uuid()) @db.Uuid
+  tokenHash    String    @unique
+  staffUserId  String    @db.Uuid
+  targetUserId String    @db.Uuid
+  workspaceId  String    @db.Uuid
+  reason       String
+  auditEventId String    @unique @db.Uuid
+  expiresAt    DateTime
+  endedAt      DateTime?
+  createdAt    DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([targetUserId, createdAt])
+  @@index([staffUserId, createdAt])
+}
+
+enum StaffSubjectType {
+  user
+  workspace
+}
+
+model StaffNote {
+  id          String           @id @default(uuid()) @db.Uuid
+  targetType  StaffSubjectType
+  targetId    String           @db.Uuid
+  body        String
+  staffUserId String           @db.Uuid
+  pinned      Boolean          @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([targetType, targetId, createdAt, id])
+}
+
+model StaffTag {
+  id         String           @id @default(uuid()) @db.Uuid
+  targetType StaffSubjectType
+  targetId   String           @db.Uuid
+  /// Stored lowercase.
+  label      String           @db.VarChar(32)
+  createdAt  DateTime         @default(now())
+
+  @@unique([targetType, targetId, label])
+  @@index([label, targetType])
+}
+
+enum AnnouncementTone {
+  info
+  warning
+  danger
+}
+
+enum AnnouncementStatus {
+  draft
+  published
+}
+
+model Announcement {
+  id              String             @id @default(uuid()) @db.Uuid
+  title           String
+  body            String
+  tone            AnnouncementTone   @default(info)
+  linkLabel       String?
+  linkUrl         String?
+  /// Empty means every plan.
+  audienceTiers   PricingTier[]      @default([])
+  startsAt        DateTime?
+  endsAt          DateTime?
+  dismissible     Boolean            @default(true)
+  status          AnnouncementStatus @default(draft)
+  createdByUserId String             @db.Uuid
+  publishedAt     DateTime?
+  archivedAt      DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([updatedAt, id])
+  @@index([status, startsAt, endsAt])
+}
+
+enum FeatureFlagState {
+  off
+  on
+  targeted
+}
+
+/// The stored state of a flag declared in code. A key without a row resolves to its code default.
+model FeatureFlag {
+  key          String           @id
+  state        FeatureFlagState
+  tiers        PricingTier[]    @default([])
+  workspaceIds String[]         @default([]) @db.Uuid
+  percentage   Int?
+  updatedAt    DateTime         @updatedAt
 }

@@ -44,8 +44,13 @@ function expandedSchedule(subscription: Stripe.Subscription): Stripe.Subscriptio
   return subscription.schedule;
 }
 
-function ownsSchedule(schedule: Stripe.SubscriptionSchedule, workspaceId: string): boolean {
+export function ownsSchedule(schedule: Stripe.SubscriptionSchedule, workspaceId: string): boolean {
   return Boolean(workspaceId) && schedule.metadata?.app === "narriflow" && schedule.metadata?.workspaceId === workspaceId;
+}
+
+/** Releases a schedule and keeps the cancellation it carries. Ownership is the caller's check. */
+export async function releaseSchedule(stripe: Stripe, scheduleId: string): Promise<void> {
+  await stripe.subscriptionSchedules.release(scheduleId, { preserve_cancel_date: true }, { idempotencyKey: `narriflow_plan_release_${scheduleId}` });
 }
 
 function futurePhase(schedule: Stripe.SubscriptionSchedule): Phase | null {
@@ -126,7 +131,7 @@ function normalizeSubscription(subscription: Stripe.Subscription, catalog: Billi
   };
 }
 
-function discountParams(discounts: Phase["discounts"]): NonNullable<Exclude<PhaseUpdate["discounts"], string>> {
+export function discountParams(discounts: Phase["discounts"]): NonNullable<Exclude<PhaseUpdate["discounts"], string>> {
   return discounts.map((discount) => {
     const existing = objectId(discount.discount);
     if (existing) return { discount: existing };
@@ -150,7 +155,7 @@ function preserveItem(item: Phase["items"][number]): PhaseItem {
 }
 
 /** Copy writable phase settings explicitly; response objects contain read-only fields. */
-function preservePhase(phase: Phase): PhaseUpdate {
+export function preservePhase(phase: Phase): PhaseUpdate {
   const automaticTax = phase.automatic_tax;
   const invoice = phase.invoice_settings;
   return {
@@ -273,7 +278,7 @@ export function createStripePlanChangeProvider(stripe: Stripe, catalog: BillingC
   const release = async (schedule: Stripe.SubscriptionSchedule, workspaceId: string) => {
     if (!ownsSchedule(schedule, workspaceId)) throw new WorkspaceBillingError("plan_change_schedule_conflict");
     try {
-      await stripe.subscriptionSchedules.release(schedule.id, { preserve_cancel_date: true }, { idempotencyKey: `narriflow_plan_release_${schedule.id}` });
+      await releaseSchedule(stripe, schedule.id);
     } catch (error) {
       planChangeFailure(error, "plan_change_conflict");
     }

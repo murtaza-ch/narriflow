@@ -179,7 +179,7 @@ export class OutboundDeliveryService
 		});
 		const user = await tx.user.findUnique({
 			where: { id: scope.actorUserId },
-			select: { deletedAt: true },
+			select: { deletedAt: true, suspendedAt: true },
 		});
 		const member = await tx.workspaceMember.findUnique({
 			where: {
@@ -195,6 +195,7 @@ export class OutboundDeliveryService
 			!workspace ||
 			!user ||
 			user.deletedAt ||
+			user.suspendedAt ||
 			!role ||
 			!roleHasWorkspaceCapability(role, capability) ||
 			!workspaceAllowsCapability(
@@ -826,7 +827,12 @@ export class OutboundDeliveryService
 				}))
 			)
 				return "cancel";
-			return "current";
+			// Accepted with the request, so a downgrade still delivers it; a suspended Workspace sends nothing until it is back.
+			const workspace = await tx.workspace.findUnique({
+				where: { id: row.workspaceId },
+				select: { status: true },
+			});
+			return workspace?.status === "suspended" ? "hold" : "current";
 		}
 		const sub = await tx.webhookSubscription.findUnique({
 			where: { id: row.targetId },
@@ -904,10 +910,12 @@ export class OutboundDeliveryService
 					retryAt: dueAt,
 				},
 			});
-			await tx.webhookSubscription.update({
-				where: { id: row.targetId },
-				data: { nextAttemptAt: dueAt, leaseOwner: null, leaseExpiresAt: null },
-			});
+			// A completion callback has no subscription: its queued delivery carries the retry.
+			if (row.targetKind === "webhook_event")
+				await tx.webhookSubscription.update({
+					where: { id: row.targetId },
+					data: { nextAttemptAt: dueAt, leaseOwner: null, leaseExpiresAt: null },
+				});
 			return {
 				kind: "terminal" as const,
 				disposition: { disposition: "superseded" as const },

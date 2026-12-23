@@ -22,8 +22,11 @@ export interface PlanUsage {
   usedCredits: number;
   reservedCredits: number;
   remainingCredits: number;
+  /** The plan's allowance and `grantedCredits` together. */
   limitCredits: number;
+  grantedCredits: number;
   maxUploadSeconds: number;
+  /** When this month's credits renew. */
   renewsAt: Date | string;
 }
 
@@ -50,10 +53,12 @@ export function planFit(usage: PlanUsage, durationSec: number | null, unknownLab
   const overMonthly = needed !== null && needed > left;
   const tier = resolvePricingTier(usage.tier);
   const spent = usage.usedCredits + usage.reservedCredits;
+  const { grantedCredits } = usage;
+  const allowanceCredits = usage.limitCredits - grantedCredits;
   const upgrade = tooLong
-    ? uploadLengthUpgradePrompt(tier, durationSec, { spentCredits: spent, requestedCredits: needed as number })
+    ? uploadLengthUpgradePrompt(tier, durationSec, { spentCredits: spent, requestedCredits: needed as number, grantedCredits, allowanceCredits })
     : overMonthly
-      ? creditsUpgradePrompt(tier, spent, needed as number)
+      ? creditsUpgradePrompt(tier, spent, needed as number, grantedCredits, allowanceCredits)
       : null;
   const limitMessage = tooLong
     ? `This video is about ${Math.round(durationSec / 60)} min, over the ${Math.round(usage.maxUploadSeconds / 60)}-min per-upload limit on your plan.${upgrade ? "" : " Choose a shorter video."}`

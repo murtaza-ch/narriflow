@@ -57,9 +57,9 @@ describe("POST /api/csp-report", () => {
     expect((await post(app, "application/csp-report", big)).status).toBe(204);
     expect((await post(app, "application/csp-report", "{not json")).status).toBe(204);
     expect((await post(app, "text/plain", JSON.stringify(legacy))).status).toBe(204);
-    const limited = createInventoryApp({ admin: { rateLimit: async () => ({ allowed: false }) as never } });
+    const limited = createInventoryApp({ ingressRateLimit: async () => ({ allowed: false }) as never });
     expect((await post(limited, "application/csp-report", JSON.stringify(legacy))).status).toBe(204);
-    const broken = createInventoryApp({ admin: { rateLimit: async () => { throw new Error("down"); } } });
+    const broken = createInventoryApp({ ingressRateLimit: async () => { throw new Error("down"); } });
     expect((await post(broken, "application/csp-report", JSON.stringify(legacy))).status).toBe(204);
     expect(logged().filter((line) => line.includes("csp_violation_reported"))).toHaveLength(0);
   });

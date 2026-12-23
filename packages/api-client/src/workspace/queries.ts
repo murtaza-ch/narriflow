@@ -99,6 +99,21 @@ export function workspaceCensorWordsQuery(transport: ApiTransport, scope: Worksp
   });
 }
 
+/** How stale a banner or flag may be: staff changes reach an open tab within this. */
+const NOTICES_REFRESH_MS = 300_000;
+
+/** Staff announcements and feature flags for this Workspace, refreshed every five minutes and on focus. */
+export function workspaceNoticesQuery(transport: ApiTransport, scope: WorkspaceScope) {
+  const client = createWorkspaceClient(transport.scoped(scope));
+  return queryOptions({
+    queryKey: key(scope, "notices"),
+    queryFn: async ({ signal }) => (await client.workspace.notices.$get({}, { init: { signal } })).json(),
+    staleTime: NOTICES_REFRESH_MS,
+    refetchInterval: NOTICES_REFRESH_MS,
+    refetchOnWindowFocus: "always",
+  });
+}
+
 /** Profile or avatar changed: the profile, the shell bootstrap and the identity memberships (workspace chip). */
 export async function invalidateWorkspaceProfile(queryClient: QueryClient, scope: WorkspaceScope): Promise<void> {
   await Promise.all([

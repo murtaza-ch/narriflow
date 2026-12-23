@@ -5,6 +5,7 @@ import {
   selectListedWorkspace,
   selectWorkspaceForActor,
 } from "@narriflow/auth";
+import { exitSupportSession } from "@narriflow/services/admin/support-sessions";
 import { projectService } from "@narriflow/services/project.service";
 import { workspaceMembershipService } from "@narriflow/services/workspace-membership.service";
 import { workspaceService } from "@narriflow/services/workspace.service";
@@ -27,6 +28,7 @@ export function createSessionRouteDeps(_config: ApiConfig): SessionRouteDeps {
     workspaceService,
     workspaceMembershipService,
     projectService,
+    exitSupportSession,
     authContinuation: {
       issuerUrl: configuredOrigin(readServiceEnvironment().CLERK_OAUTH_ISSUER),
       consentOrigin: configuredOrigin(readServiceEnvironment().CLERK_OAUTH_CONSENT_ORIGIN),

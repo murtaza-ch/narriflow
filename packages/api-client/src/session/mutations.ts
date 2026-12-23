@@ -1,5 +1,6 @@
 import { mutationOptions } from "@tanstack/react-query";
-import { type ApiRuntime, type IdentityScope, sessionKey } from "../core";
+import { API_PLATFORM_ERROR_CODES } from "@narriflow/validators/api/errors";
+import { ApiError, type ApiRuntime, type IdentityScope, sessionKey } from "../core";
 import { createSessionClient } from "./client";
 import { invalidateSessionBootstrap } from "./queries";
 
@@ -43,4 +44,14 @@ export function acceptInviteMutation(api: ApiRuntime, scope: IdentityScope) {
       await invalidateSessionBootstrap(api.queryClient, scope);
     },
   });
+}
+
+/** The web app's Exit from a support session. A session that is already over counts as ended. */
+export async function endSupportSession(api: ApiRuntime, scope: IdentityScope): Promise<void> {
+  const client = createSessionClient(api.transport.identity(scope));
+  try {
+    await client.session["support-session"].end.$post();
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === API_PLATFORM_ERROR_CODES.supportSessionEnded)) throw error;
+  }
 }

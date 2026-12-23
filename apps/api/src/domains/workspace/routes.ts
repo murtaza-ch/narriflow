@@ -1,5 +1,6 @@
 import type { listUserWorkspaces } from "@narriflow/auth";
 import { type WorkspaceCommands } from "@narriflow/services/workspace-commands";
+import { type workspaceNotices } from "@narriflow/services/admin/notices";
 import { type autoCensorService } from "@narriflow/services/auto-censor.service";
 import { type performanceService } from "@narriflow/services/performance.service";
 import { type projectService } from "@narriflow/services/project.service";
@@ -29,7 +30,7 @@ import { getIdempotencyKey, requireIdempotencyKey } from "../../http/idempotency
 import { enforceRecordedRateLimit } from "../../http/limits";
 import { validate } from "../../http/route";
 import { uuidParams } from "../platform/params";
-import { readMemberships, toSessionUser, toUsage } from "../session/projection";
+import { readMemberships, readSupportMemberships, toSessionUser, toUsage } from "../session/projection";
 import { workspaceAdmission as access } from "./admission";
 import { deliverWorkspaceInvite, type InviteDeliveryDeps } from "./invite-delivery";
 
@@ -45,6 +46,7 @@ export interface WorkspaceRouteDeps {
     "getWorkspaceWords" | "replaceWorkspaceWords" | "resetWorkspaceWords"
   >;
   listUserWorkspaces: typeof listUserWorkspaces;
+  notices: typeof workspaceNotices;
   sendEmail: InviteDeliveryDeps["sendEmail"];
   /** W: invitation links are for people, so they use the web origin. */
   webOrigin: string;
@@ -111,7 +113,8 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
     .get("/workspace/bootstrap", async (c) => {
       const actor = getActor(c);
       const [memberships, usage] = await Promise.all([
-        readMemberships(deps, actor.actorUserId),
+        // A support session is one Workspace: the customer's others are not listed.
+        actor.supportSession ? readSupportMemberships(deps, actor) : readMemberships(deps, actor.actorUserId),
         projectService.getUsageSummary(actor),
       ]);
       const body: WorkspaceBootstrap = {
@@ -170,6 +173,13 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
     .get("/workspace/usage", async (c) => {
       const summary = await projectService.getUsageSummary(getActor(c));
       return c.json(toUsage(summary), 200);
+    })
+
+    /** Staff announcements and feature flags, resolved for this Workspace. */
+    .get("/workspace/notices", async (c) => {
+      const actor = getActor(c);
+      const body = await deps.notices.read({ id: actor.workspaceId, tier: resolvePricingTier(actor.pricingTier) });
+      return c.json(body, 200);
     })
 
     .get("/workspace/members", async (c) => {

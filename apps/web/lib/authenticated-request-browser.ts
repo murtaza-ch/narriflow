@@ -148,6 +148,12 @@ function count(value: unknown): number | null {
     : null;
 }
 
+/** The monthly allowance in effect before grants, when a refusal reports its limit. */
+function reportedAllowance(details: { limitCredits?: unknown; grantedCredits?: unknown }): number | undefined {
+  const limit = count(details.limitCredits);
+  return limit === null ? undefined : limit - (count(details.grantedCredits) ?? 0);
+}
+
 function tierOf(value: unknown): PricingTier | null {
   const parsed = pricingTierSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
@@ -172,19 +178,28 @@ function sourceLengthLabel(seconds: number): string {
     : `${minutes} minutes`;
 }
 
+/*
+ * Upgrade advice follows the server's rule for the effective allowance. Staff may
+ * have set the Workspace a monthly allowance above its plan's, which any plan it
+ * moves to keeps, and credits granted this month come on top.
+ */
+
 /**
  * The cheapest plan above `currentTier` that admits a source of `seconds` and
  * has room for its credits after `credits.spentCredits` (settled plus reserved
  * this month), as an upgrade prompt; null when no plan does both.
+ * `allowanceCredits` is the monthly allowance in effect before grants, when
+ * the caller knows it.
  */
 export function uploadLengthUpgradePrompt(
   currentTier: PricingTier,
   seconds: number,
-  credits: { spentCredits: number; requestedCredits: number },
+  credits: { spentCredits: number; requestedCredits: number; grantedCredits?: number; allowanceCredits?: number },
 ): UpgradePrompt | null {
-  const needed = credits.spentCredits + credits.requestedCredits;
+  const needed = credits.spentCredits + credits.requestedCredits - (credits.grantedCredits ?? 0);
+  const allowance = credits.allowanceCredits ?? PLAN_CATALOG[currentTier].limits.monthlyCredits;
   const tier = lowestTier(
-    (plan) => plan.limits.maxSourceSeconds >= seconds && plan.limits.monthlyCredits >= needed,
+    (plan) => plan.limits.maxSourceSeconds >= seconds && Math.max(plan.limits.monthlyCredits, allowance) >= needed,
   );
   if (!purchasableAbove(currentTier, tier)) return null;
   return {
@@ -197,14 +212,19 @@ export function uploadLengthUpgradePrompt(
 /**
  * The cheapest plan above `currentTier` whose monthly allowance covers the
  * credits already spent (settled plus reserved, which may exceed the current
- * limit after a downgrade) plus `requestedCredits`; null when none does.
+ * limit after a downgrade) plus `requestedCredits`, less any credits staff
+ * granted this month; null when none does, or when the allowance in effect
+ * already covers them.
  */
 export function creditsUpgradePrompt(
   currentTier: PricingTier,
   spentCredits: number,
   requestedCredits: number,
+  grantedCredits = 0,
+  allowanceCredits: number = PLAN_CATALOG[currentTier].limits.monthlyCredits,
 ): UpgradePrompt | null {
-  const needed = spentCredits + requestedCredits;
+  const needed = spentCredits + requestedCredits - grantedCredits;
+  if (needed <= allowanceCredits) return null;
   const tier = lowestTier((plan) => plan.limits.monthlyCredits >= needed);
   if (!purchasableAbove(currentTier, tier)) return null;
   return {
@@ -286,6 +306,8 @@ export function upgradePromptFromFailure(
       current,
       spent,
       requested === null ? 1 : Math.max(1, count(requested) ?? 1),
+      count(details.grantedCredits) ?? 0,
+      reportedAllowance(details),
     );
   }
 
@@ -296,7 +318,12 @@ export function upgradePromptFromFailure(
     const requestedCredits = count(details.requestedCredits);
     // Without usage facts we can't promise a plan admits the import.
     if (!current || seconds === null || seconds <= 0 || spentCredits === null || requestedCredits === null) return null;
-    return uploadLengthUpgradePrompt(current, seconds, { spentCredits, requestedCredits });
+    return uploadLengthUpgradePrompt(current, seconds, {
+      spentCredits,
+      requestedCredits,
+      grantedCredits: count(details.grantedCredits) ?? 0,
+      allowanceCredits: reportedAllowance(details),
+    });
   }
 
   return null;

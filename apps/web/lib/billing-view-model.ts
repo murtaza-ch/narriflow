@@ -92,6 +92,7 @@ export function shouldShowSeatSyncStatus(
   return (
     actorRole === "owner" &&
     view.plan === "business" &&
+    !view.complimentary &&
     (view.desiredAdditionalSeats !== view.synchronizedAdditionalSeats ||
       view.health === "retrying" ||
       view.health === "attention_required")
@@ -205,6 +206,18 @@ export function billingStatusPresentation(
       primaryAction: view.actions.includes("open_portal") ? "open_portal" : null,
       live: "polite",
       tone: "warning",
+    };
+  }
+  // A free plan is set to end from the start: there is nothing to reverse.
+  if (view.complimentary && view.renewalOrEndAt) {
+    return {
+      headline: `Free ${planDefinition(view.plan).name} plan from Narriflow`,
+      body: `Your plan ends on ${formatBillingChangeDate(view.renewalOrEndAt)} UTC and does not renew. Nothing is charged. Projects from this plan stay until ${projectsExpireOn(view.renewalOrEndAt)} UTC.`,
+      dateLabel: "Access ends",
+      dateValue: formatDate(view.renewalOrEndAt),
+      primaryAction: null,
+      live: "off",
+      tone: "neutral",
     };
   }
   if (view.cancelAtPeriodEnd) {

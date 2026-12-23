@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Box, Flex } from "@chakra-ui/react";
 import { Logo } from "@narriflow/ui/components/logo";
-import { ShellHeader, ShellPanel } from "@/app/(app)/_components/shell-panel";
+import { ShellHeader, ShellPanel } from "@narriflow/ui/components/shell-panel";
 import { ThemeToggle } from "@/app/(app)/_components/theme-toggle";
 import { useIdentityScope } from "@/app/_components/api-provider";
 import { SessionGate } from "@/app/_components/workspace-query-gate";

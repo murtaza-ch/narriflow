@@ -10,7 +10,11 @@ import { MODAL_FUNCTION_SIZES, modalUsdPerSecond, PROVIDER_INVOICES, TRANSCRIPTI
  * Retention bounds what a window can see. Workspace Events and Execution Dispatches
  * are kept 30 days and Execution Attempts 90, and a Free Project is deleted with
  * its Clips, Transcripts, Ingest Jobs and analytics rows after 72 hours. A window
- * that starts earlier than one of those lists the sections it affects in `incomplete`. */
+ * that starts earlier than one of those lists the sections it affects in `incomplete`.
+ *
+ * A `trialing` subscription is a complimentary plan staff gave: it has the plan and
+ * pays nothing, so no revenue or paid count includes it. Suspending a Workspace
+ * does not stop its billing, so a suspended one counts as an active one does. */
 
 type Database = Pick<PrismaClient, "$queryRaw">;
 
@@ -207,7 +211,8 @@ const emptyOutcomes = (): Outcomes => ({ completed: 0, partial: 0, failed: 0, ca
 const emptyOutcomeBreakdown = (): OutcomeBreakdown => ({ ...emptyOutcomes(), byTier: {}, bySourceType: {} });
 const emptySocial = (): SocialCounts => ({ scheduled: 0, published: 0, sentToInbox: 0, failed: 0, needsAttention: 0 });
 const emptyChurn = (): ChurnCounts => ({ paidAtStart: 0, leftPaid: 0, rate: null });
-/** Paid means a paid tier on an active Workspace, as MRR counts it. */
+/** Paid means a paid tier on an active Workspace, as MRR counts it. A plan row
+ * reads `trialing` as its status, so a complimentary plan is never paid. */
 const isPaid = (tier: string, status: string) => tier !== "free" && status === "active";
 const emptyChanges = (): SubscriptionChanges => ({ new: 0, upgraded: 0, downgraded: 0, cancelled: 0 });
 const rate = (good: number, bad: number) => good + bad > 0 ? good / (good + bad) : null;
@@ -227,6 +232,18 @@ function planMonthlyUsd(tier: string, interval: string | null): { base: number; 
 export function monthlyRevenueUsd(input: { tier: string; interval: string | null; workspaces: number; seats: number }): number {
   const price = planMonthlyUsd(input.tier, input.interval);
   return price.base * input.workspaces + price.seat * Math.max(0, input.seats);
+}
+
+/** The share of one monthly price that a span of time stands for. */
+export const monthlyShare = (ms: number) => ms / AVERAGE_MONTH_MS;
+
+/** What one metered item cost: `amount` is Modal seconds, or seconds of
+ * transcribed audio. A rendered clip is counted, not metered. */
+export function usageUsd(item: string, amount: number, scales: readonly InvoiceScale[] = []): number {
+  if (item === "clip") return 0;
+  const provider: CostProvider = item === "transcription" ? "transcription" : "modal";
+  const rate = item === "transcription" ? TRANSCRIPTION_USD_PER_HOUR / 3600 : modalUsdPerSecond(item);
+  return amount * rate * (scales.find(scale => scale.provider === provider)?.factor ?? 1);
 }
 
 /** A tier change, named as the tracking plan names it. */
@@ -270,6 +287,8 @@ export interface PlanRow { startTier: string; startStatus: string; endTier: stri
 export interface LedgerRow { type: string; platform: string; count: number; }
 export interface AttemptRow { functionName: string; count: number; waitP50: number | null; waitP90: number | null; expired: number; }
 export interface SubscriptionRow { previousTier: string; nextTier: string; count: number; }
+export interface MrrHistoryRow extends MrrRow { point: number; }
+export interface DailyUsageRow extends UsageRow { day: string; }
 export interface CostRow { workspaceId: string | null; tier: string | null; status: string | null; interval: string | null; seats: number; item: string; amount: number; }
 export interface MrrRow { tier: string; interval: string | null; workspaces: number; seats: number; }
 export interface UsageRow { item: string; amount: number; }
@@ -394,16 +413,18 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
         COUNT(*) FILTER (WHERE status = 'expired')::int AS expired
       FROM "ExecutionAttempt" WHERE ${at(`"finishedAt"`)} GROUP BY 1`),
     await query<SubscriptionRow>(database, Prisma.sql`/* metric:subscriptions */
-      SELECT "previousTier"::text AS "previousTier", "nextTier"::text AS "nextTier", COUNT(*)::int AS count FROM "WorkspaceBillingTransition"
-      WHERE "previousTier" <> "nextTier" AND ${at(`"effectiveAt"`)} GROUP BY 1, 2`),
+      SELECT "previousTier", "nextTier", COUNT(*)::int AS count FROM (${paidPlanChanges(bounds)}) moved
+      WHERE "previousTier" <> "nextTier" GROUP BY 1, 2`),
     await query<PlanRow>(database, Prisma.sql`/* metric:plans */
-      WITH plan_start AS (${planSince(bounds.from)}), plan_end AS (${planSince(bounds.to)})
-      SELECT ${planAt("plan_start", bounds.from, "tier")} AS "startTier", ${planAt("plan_start", bounds.from, "status")} AS "startStatus",
-        ${planAt("plan_end", bounds.to, "tier")} AS "endTier", ${planAt("plan_end", bounds.to, "status")} AS "endStatus",
+      WITH plan_start AS (${planSince(bounds.from)}), plan_end AS (${planSince(bounds.to)}),
+        provider_start AS (${providerBefore(bounds.from)}), provider_end AS (${providerBefore(bounds.to)})
+      SELECT ${planTierAt("plan_start", bounds.from)} AS "startTier", ${planStatusAt("plan_start", "provider_start", bounds.from)} AS "startStatus",
+        ${planTierAt("plan_end", bounds.to)} AS "endTier", ${planStatusAt("plan_end", "provider_end", bounds.to)} AS "endStatus",
         account."billingInterval" AS interval, COUNT(*)::int AS workspaces, COALESCE(SUM(COALESCE(account."synchronizedAdditionalSeats", 0)), 0)::int AS seats,
         COUNT(*) FILTER (WHERE account."synchronizedAdditionalSeats" IS NULL)::int AS "unknownSeats"
       FROM "Workspace" workspace LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
         LEFT JOIN plan_start ON plan_start."billingAccountId" = account.id LEFT JOIN plan_end ON plan_end."billingAccountId" = account.id
+        LEFT JOIN provider_start ON provider_start."billingAccountId" = account.id LEFT JOIN provider_end ON provider_end."billingAccountId" = account.id
       WHERE workspace."createdAt" < ${bounds.to} AND (workspace."pricingTier" <> 'free' OR plan_start."billingAccountId" IS NOT NULL)
       GROUP BY 1, 2, 3, 4, 5`),
     await readCostRows(database, bounds),
@@ -415,24 +436,56 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
  * An account with no such transition is on the plan it has now. */
 const planSince = (at: Prisma.Sql) => Prisma.sql`SELECT DISTINCT ON ("billingAccountId") "billingAccountId", "previousTier"::text AS tier, "previousStatus"::text AS status
   FROM "WorkspaceBillingTransition" WHERE "effectiveAt" >= ${at} ORDER BY "billingAccountId", "effectiveAt", "createdAt", id`;
-/** A Workspace's plan at `at`: free before it existed, closed from its `closedAt`. Closing
- * writes no billing transition, so a `closed` status read for a time before `closedAt`
- * is the closure showing through, and the Workspace was active then. */
-const planAt = (plan: string, at: Prisma.Sql, field: "tier" | "status") => field === "tier"
-  ? Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'free' ELSE COALESCE(${Prisma.raw(plan)}.tier, workspace."pricingTier"::text) END)`
-  : Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'active' WHEN workspace."closedAt" <= ${at} THEN 'closed'
-      ELSE COALESCE(NULLIF(COALESCE(${Prisma.raw(plan)}.status, workspace.status::text), 'closed'), 'active') END)`;
+/** The provider status each account's last transition before `at` left it with. */
+const providerBefore = (at: Prisma.Sql) => Prisma.sql`SELECT DISTINCT ON ("billingAccountId") "billingAccountId", "providerStatus"
+  FROM "WorkspaceBillingTransition" WHERE "effectiveAt" < ${at} ORDER BY "billingAccountId", "effectiveAt" DESC, "createdAt" DESC, id DESC`;
+/** A Workspace's tier at `at`: free before it existed. */
+const planTierAt = (plan: string, at: Prisma.Sql) =>
+  Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'free' ELSE COALESCE(${Prisma.raw(plan)}.tier, workspace."pricingTier"::text) END)`;
+/** A Workspace's status at `at` as billing sees it: closed from its `closedAt`, and
+ * `trialing` while its plan was complimentary. A suspended one reads as active: it
+ * is still billed. Closing and suspending write no billing transition, so either
+ * status read for an earlier time is the later change showing through. */
+const planStatusAt = (plan: string, provider: string, at: Prisma.Sql) => Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'active'
+  WHEN workspace."closedAt" <= ${at} THEN 'closed'
+  WHEN (CASE WHEN ${Prisma.raw(plan)}."billingAccountId" IS NULL THEN account."providerStatus" ELSE ${Prisma.raw(provider)}."providerStatus" END) = 'trialing' THEN 'trialing'
+  ELSE COALESCE(NULLIF(NULLIF(COALESCE(${Prisma.raw(plan)}.status, workspace.status::text), 'closed'), 'suspended'), 'active') END)`;
+
+/** Each plan change in a window as revenue sees it: a complimentary plan counts as
+ * Free. Giving one and its end are then neither a new nor a lost subscriber, and
+ * paying after one is a new one. */
+export const paidPlanChanges = (bounds: SqlBounds) => Prisma.sql`SELECT moved."effectiveAt",
+    CASE WHEN past."providerStatus" = 'trialing' THEN 'free' ELSE moved."previousTier"::text END AS "previousTier",
+    CASE WHEN moved."providerStatus" = 'trialing' THEN 'free' ELSE moved."nextTier"::text END AS "nextTier"
+  FROM "WorkspaceBillingTransition" moved
+    LEFT JOIN LATERAL (SELECT earlier."providerStatus" FROM "WorkspaceBillingTransition" earlier
+      WHERE earlier."billingAccountId" = moved."billingAccountId" AND (earlier."effectiveAt", earlier."createdAt", earlier.id) < (moved."effectiveAt", moved."createdAt", moved.id)
+      ORDER BY earlier."effectiveAt" DESC, earlier."createdAt" DESC, earlier.id DESC LIMIT 1) past ON true
+  WHERE ${within(Prisma.sql`moved."effectiveAt"`, bounds)}`;
+
+/** What the Projects in `own` had executed, as a dispatch names it. */
+const ownSubjects = Prisma.sql`SELECT 'ingest_job' AS kind, id::text AS id FROM "IngestJob" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'workflow_run', id::text FROM "WorkflowRun" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'render_group', render_group.id::text FROM "RenderGroup" render_group JOIN "WorkflowRun" run ON run.id = render_group."workflowRunId" WHERE run."projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'clip_preparation', id::text FROM "ClipPreparation" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'social_publication', id::text FROM "SocialPost" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'generated_media', id::text FROM "GeneratedMediaJob" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'thumbnail_frame', id::text FROM "ThumbnailFrameOperation" WHERE "projectId" IN (SELECT id FROM own)`;
 
 /** Modal seconds, transcribed audio seconds and rendered clips per Workspace, with the
  * Workspace's plan at the window's start. Only attempts that ran on Modal are billed
  * as Modal: a laptop fetch shares `fetch_source` but runs under a `local_fetch` dispatch.
- * An attempt finds its Workspace through its dispatch's subject. */
-function readCostRows(database: Database, bounds: SqlBounds): Promise<CostRow[]> {
+ * An attempt finds its Workspace through its dispatch's subject. For one Workspace
+ * the read starts from its Projects, so its cost does not grow with the platform. */
+function readCostRows(database: Database, bounds: SqlBounds, workspaceId?: string): Promise<CostRow[]> {
+  const own = workspaceId ? Prisma.sql`own AS MATERIALIZED (SELECT id FROM "Project" WHERE "workspaceId" = ${workspaceId}::uuid), own_subject AS MATERIALIZED (${ownSubjects}),` : Prisma.empty;
+  const ownAttempt = workspaceId ? Prisma.sql`JOIN own_subject ON own_subject.kind = dispatch."subjectKind" AND own_subject.id = dispatch."subjectId"` : Prisma.empty;
+  const ownProject = (column: Prisma.Sql) => (workspaceId ? Prisma.sql`AND ${column} IN (SELECT id FROM own)` : Prisma.empty);
   const subject = (kind: string) => Prisma.sql`attempt."subjectKind" = ${kind} AND`;
   return query<CostRow>(database, Prisma.sql`/* metric:cost */
-    WITH plan_start AS (${planSince(bounds.from)}), attempt AS (
+    WITH ${own} plan_start AS (${planSince(bounds.from)}), provider_start AS (${providerBefore(bounds.from)}), attempt AS (
       SELECT run."functionName", EXTRACT(EPOCH FROM run."finishedAt" - run."processStartedAt")::double precision AS seconds, dispatch."subjectKind", ${uuidOrNull(Prisma.sql`dispatch."subjectId"`)} AS subject
-      FROM "ExecutionAttempt" run JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId"
+      FROM "ExecutionAttempt" run JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId" ${ownAttempt}
       WHERE ${within(Prisma.sql`run."finishedAt"`, bounds)} AND ${modalAttempt("run", "dispatch")}
     ), located AS (
       SELECT attempt."functionName" AS item, attempt.seconds AS amount,
@@ -447,28 +500,105 @@ function readCostRows(database: Database, bounds: SqlBounds): Promise<CostRow[]>
         LEFT JOIN "GeneratedMediaJob" media ON ${subject("generated_media")} media.id = attempt.subject
         LEFT JOIN "ThumbnailFrameOperation" thumbnail ON ${subject("thumbnail_frame")} thumbnail.id = attempt.subject
       UNION ALL SELECT 'transcription', "durationSeconds"::double precision, "projectId" FROM "Transcript"
-        WHERE status = 'completed' AND provider = 'elevenlabs' AND "durationSeconds" IS NOT NULL AND ${within(Prisma.sql`"completedAt"`, bounds)}
+        WHERE status = 'completed' AND provider = 'elevenlabs' AND "durationSeconds" IS NOT NULL AND ${within(Prisma.sql`"completedAt"`, bounds)} ${ownProject(Prisma.sql`"projectId"`)}
       UNION ALL SELECT 'clip', 1, clip."projectId" FROM "ClipRender" render JOIN "Clip" clip ON clip.id = render."clipId"
-        WHERE render.status = 'completed' AND ${within(Prisma.sql`render."completedAt"`, bounds)}
+        WHERE render.status = 'completed' AND ${within(Prisma.sql`render."completedAt"`, bounds)} ${ownProject(Prisma.sql`clip."projectId"`)}
     )
-    SELECT workspace.id::text AS "workspaceId", ${planAt("plan_start", bounds.from, "tier")} AS tier, ${planAt("plan_start", bounds.from, "status")} AS status, account."billingInterval" AS interval,
+    SELECT workspace.id::text AS "workspaceId", ${planTierAt("plan_start", bounds.from)} AS tier, ${planStatusAt("plan_start", "provider_start", bounds.from)} AS status, account."billingInterval" AS interval,
       COALESCE(account."synchronizedAdditionalSeats", 0)::int AS seats, located.item, SUM(located.amount)::double precision AS amount
     FROM located LEFT JOIN "Project" project ON project.id = located."projectId" LEFT JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
       LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
       LEFT JOIN plan_start ON plan_start."billingAccountId" = account.id
+      LEFT JOIN provider_start ON provider_start."billingAccountId" = account.id
     GROUP BY 1, 2, 3, 4, 5, 6`);
+}
+
+/** One Workspace's metered use in a window: Modal seconds by function, audio and clips. */
+export async function readWorkspaceUsage(database: Database, workspaceId: string, window: TimeWindow): Promise<UsageRow[]> {
+  const rows = await readCostRows(database, sqlBounds(window), workspaceId);
+  return rows.map(({ item, amount }) => ({ item, amount }));
 }
 
 /** An attempt Modal ran and bills for. */
 const modalAttempt = (run: string, dispatch: string) => Prisma.sql`${Prisma.raw(dispatch)}.kind = 'modal_execution' AND ${Prisma.raw(run)}."processStartedAt" IS NOT NULL
   AND ${Prisma.raw(run)}."functionName" IN (${sqlList(MODAL_FUNCTIONS)})`;
 
-/** Active paid Workspaces now. Pending and restricted Workspaces are not counted as revenue. */
+/** Paid Workspaces billed now. Pending, restricted and complimentary Workspaces are not revenue. */
 export function readMrrRows(database: Database): Promise<MrrRow[]> {
   return query<MrrRow>(database, Prisma.sql`/* metric:mrr */
     SELECT workspace."pricingTier"::text AS tier, account."billingInterval" AS interval, COUNT(*)::int AS workspaces, COALESCE(SUM(COALESCE(account."synchronizedAdditionalSeats", 0)), 0)::int AS seats
     FROM "Workspace" workspace LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
-    WHERE workspace.status = 'active' AND workspace."pricingTier" <> 'free' GROUP BY 1, 2`);
+    WHERE workspace.status IN ('active', 'suspended') AND workspace."pricingTier" <> 'free' AND account."providerStatus" IS DISTINCT FROM 'trialing' GROUP BY 1, 2`);
+}
+
+/** The same Workspaces at earlier instants, rebuilt from billing transitions.
+ * `point` indexes `instants`. Each transition ends one state of its account and the
+ * Workspace's row is the state since the last one, so a state covers `(since, until]`,
+ * as `planStatusAt` reads it. Transitions record tier and status only: interval and
+ * seats are today's.
+ *
+ * `instants` must ascend. A state then covers one run of points, so the query returns
+ * only where Workspaces join and leave each plan, and the counts are added up here:
+ * its cost does not grow with the number of instants. */
+export async function readMrrHistory(database: Database, instants: readonly Date[]): Promise<MrrHistoryRow[]> {
+  if (!instants.length) return [];
+  const moments = Prisma.sql`ARRAY[${Prisma.join(instants.map((instant) => Prisma.sql`${instant}::timestamp`))}]`;
+  const changes = await query<MrrHistoryRow>(database, Prisma.sql`/* metric:mrr_history */
+    WITH moment AS (SELECT ${moments} AS instants),
+    history AS (
+      SELECT "billingAccountId", "effectiveAt" AS until, LAG("effectiveAt") OVER step AS since,
+        "previousTier"::text AS tier, "previousStatus"::text AS status, LAG("providerStatus") OVER step AS provider
+      FROM "WorkspaceBillingTransition" WINDOW step AS (PARTITION BY "billingAccountId" ORDER BY "effectiveAt", "createdAt", id)
+    ), latest AS (
+      SELECT "billingAccountId", MAX("effectiveAt") AS since FROM "WorkspaceBillingTransition" GROUP BY 1
+    ), state AS (
+      SELECT account."workspaceId", history.tier, history.status, history.provider, history.since, history.until
+      FROM history JOIN "WorkspaceBillingAccount" account ON account.id = history."billingAccountId"
+      UNION ALL
+      SELECT workspace.id, workspace."pricingTier"::text, workspace.status::text, account."providerStatus", latest.since, NULL::timestamp
+      FROM "Workspace" workspace LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
+        LEFT JOIN latest ON latest."billingAccountId" = account.id
+    ), span AS (
+      -- width_bucket counts the instants at or before a time. A Workspace counts from the
+      -- first instant after it exists, and no longer at the instant it closes.
+      SELECT state.tier, account."billingInterval" AS interval, COALESCE(account."synchronizedAdditionalSeats", 0) AS seats,
+        width_bucket(GREATEST(state.since, workspace."createdAt"), moment.instants) AS first,
+        LEAST(width_bucket(state.until, moment.instants), width_bucket(workspace."closedAt" - interval '1 microsecond', moment.instants), ${instants.length}::int) AS past
+      FROM state CROSS JOIN moment
+        JOIN "Workspace" workspace ON workspace.id = state."workspaceId"
+        LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
+      WHERE state.tier <> 'free' AND state.status IN ('active', 'closed', 'suspended') AND state.provider IS DISTINCT FROM 'trialing'
+    )
+    SELECT change.point, span.tier, span.interval, SUM(change.sign)::int AS workspaces, SUM(change.sign * span.seats)::int AS seats
+    FROM span CROSS JOIN LATERAL (VALUES (span.first, 1), (span.past, -1)) change(point, sign)
+    WHERE span.first < span.past GROUP BY 1, 2, 3`);
+  return runningCounts(changes, instants.length);
+}
+
+/** Adds up what joined and left each plan before or at every point. */
+export function runningCounts(changes: readonly MrrHistoryRow[], points: number): MrrHistoryRow[] {
+  const totals: Record<string, MrrHistoryRow> = {}, rows: MrrHistoryRow[] = [];
+  const ordered = [...changes].sort((a, b) => a.point - b.point);
+  for (let point = 0, next = 0; point < points; point++) {
+    for (let change = ordered[next]; change && change.point <= point; change = ordered[++next]) {
+      const total = entry(totals, `${change.tier}:${change.interval}`, () => ({ ...change, workspaces: 0, seats: 0 }));
+      total.workspaces += change.workspaces;
+      total.seats += change.seats;
+    }
+    for (const total of Object.values(totals)) if (total.workspaces > 0) rows.push({ ...total, point });
+  }
+  return rows;
+}
+
+/** `readMonthUsage` split by UTC day, for any window. */
+export function readDailyUsage(database: Database, window: TimeWindow): Promise<DailyUsageRow[]> {
+  const bounds = sqlBounds(window);
+  return query<DailyUsageRow>(database, Prisma.sql`/* metric:daily_usage */
+    SELECT to_char(run."finishedAt", 'YYYY-MM-DD') AS day, run."functionName" AS item, COALESCE(SUM(EXTRACT(EPOCH FROM run."finishedAt" - run."processStartedAt")), 0)::double precision AS amount
+      FROM "ExecutionAttempt" run JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId"
+      WHERE ${within(Prisma.sql`run."finishedAt"`, bounds)} AND ${modalAttempt("run", "dispatch")} GROUP BY 1, 2
+    UNION ALL SELECT to_char("completedAt", 'YYYY-MM-DD'), 'transcription', COALESCE(SUM("durationSeconds"), 0)::double precision FROM "Transcript"
+      WHERE status = 'completed' AND provider = 'elevenlabs' AND ${within(Prisma.sql`"completedAt"`, bounds)} GROUP BY 1`);
 }
 
 /** What the rates estimate for an invoice's month, to scale against the invoice. */
@@ -527,7 +657,6 @@ export function costScales(usage: Map<string, UsageRow[]>, invoices: Map<CostPro
 export function buildCost(input: { window: TimeWindow; rows: CostRow[]; plans: PlanRow[]; invoices: Map<CostProvider, ProviderInvoice>; scales: InvoiceScale[] }): CostMetrics {
   const windowMs = input.window.to.getTime() - input.window.from.getTime();
   const share = windowMs / AVERAGE_MONTH_MS;
-  const factor = (provider: CostProvider) => input.scales.find(scale => scale.provider === provider)?.factor ?? 1;
   const shared = [...input.invoices.values()].filter(invoice => invoice.provider !== "modal" && invoice.provider !== "transcription").reduce((sum, invoice) => {
     const month = monthWindow(invoice.month);
     return month ? sum + invoice.usd * windowMs / (month.to.getTime() - month.from.getTime()) : sum;
@@ -536,7 +665,7 @@ export function buildCost(input: { window: TimeWindow; rows: CostRow[]; plans: P
   const workspaces = new Map<string, Spend>();
   let modalUsd = 0, transcriptionUsd = 0, unattributedUsd = 0, clipsRendered = 0;
   for (const row of input.rows) {
-    const usd = row.item === "clip" ? 0 : row.item === "transcription" ? row.amount / 3600 * TRANSCRIPTION_USD_PER_HOUR * factor("transcription") : row.amount * modalUsdPerSecond(row.item) * factor("modal");
+    const usd = usageUsd(row.item, row.amount, input.scales);
     if (row.item === "transcription") transcriptionUsd += usd; else if (row.item === "clip") clipsRendered += row.amount; else modalUsd += usd;
     if (!row.workspaceId) { unattributedUsd += usd; continue; }
     const spend = workspaces.get(row.workspaceId) ?? { tier: row.tier ?? "unknown", modal: 0, transcription: 0, clips: 0,
@@ -691,11 +820,8 @@ export function buildWindowMetrics(input: { window: TimeWindow; asOf: Date; rows
   };
 }
 
-/** One window and the one before it. Reads only; safe against the shared database. */
-export async function readPlatformMetrics(database: Database, input: { window: MetricWindowName; end: Date; asOf?: Date; invoices?: readonly ProviderInvoice[] }): Promise<PlatformMetrics> {
-  const asOf = input.asOf ?? input.end;
-  const windows = metricWindows(input.window, input.end);
-  const invoices = latestInvoices(input.invoices ?? PROVIDER_INVOICES);
+/** What each invoiced provider's estimate is multiplied by. */
+export async function readCostScales(database: Database, asOf: Date, invoices: Map<CostProvider, ProviderInvoice> = latestInvoices(PROVIDER_INVOICES)): Promise<InvoiceScale[]> {
   const usage = new Map<string, UsageRow[]>();
   for (const provider of ["modal", "transcription"] as const) {
     const invoice = invoices.get(provider), month = invoice && monthWindow(invoice.month);
@@ -703,8 +829,17 @@ export async function readPlatformMetrics(database: Database, input: { window: M
     if (!invoice || !month || usage.has(invoice.month) || month.from.getTime() < asOf.getTime() - ATTEMPT_RETENTION_DAYS * DAY_MS) continue;
     usage.set(invoice.month, await readMonthUsage(database, month));
   }
-  const scales = costScales(usage, invoices);
+  return costScales(usage, invoices);
+}
+
+/** One window and the one before it. Reads only; safe against the shared database. */
+export async function readPlatformMetrics(database: Database, input: { window: MetricWindowName; end: Date; asOf?: Date; invoices?: readonly ProviderInvoice[] }): Promise<PlatformMetrics> {
+  const asOf = input.asOf ?? input.end;
+  const windows = metricWindows(input.window, input.end);
+  const invoices = latestInvoices(input.invoices ?? PROVIDER_INVOICES);
+  const scales = await readCostScales(database, asOf, invoices);
   const mrr = buildMrr(await readMrrRows(database));
   const build = async (window: TimeWindow) => buildWindowMetrics({ window, asOf, rows: await readWindowRows(database, window), invoices, scales });
-  return { window: input.window, generatedAt: asOf.toISOString(), mrr, current: await build(windows.current), previous: await build(windows.previous) };
+  const [current, previous] = await Promise.all([build(windows.current), build(windows.previous)]);
+  return { window: input.window, generatedAt: asOf.toISOString(), mrr, current, previous };
 }

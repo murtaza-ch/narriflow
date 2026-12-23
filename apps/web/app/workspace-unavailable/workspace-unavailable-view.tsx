@@ -12,6 +12,8 @@ export interface UnavailableWorkspace {
   id: string;
   name: string;
   paused: boolean;
+  /** Suspended by staff: billing has nothing to do with it. */
+  suspended: boolean;
   canOpen: boolean;
 }
 
@@ -24,8 +26,8 @@ function initialsOf(name: string) {
   return letters.join("").toUpperCase() || "W";
 }
 
-/** What a member sees when the selected workspace is paused: why, and where else to go. */
-export function WorkspaceUnavailableView({ workspaces }: { workspaces: UnavailableWorkspace[] }) {
+/** What a member sees when the selected workspace is paused or suspended: why, and where else to go. */
+export function WorkspaceUnavailableView({ suspended = false, workspaces }: { suspended?: boolean; workspaces: UnavailableWorkspace[] }) {
   return (
     <Flex as="main" minH="100dvh" bg="bg.sidebar" direction="column" align="center" justify="center" gap="6" px="4" py="10">
       <Logo size="md" />
@@ -36,10 +38,12 @@ export function WorkspaceUnavailableView({ workspaces }: { workspaces: Unavailab
           </Flex>
           <Stack gap="1.5">
             <Heading as="h1" textStyle="title" fontSize="22px">
-              This workspace is paused
+              {suspended ? "This workspace is suspended" : "This workspace is paused"}
             </Heading>
             <Text fontSize="14px" color="fg.muted">
-              Its billing needs attention, and only the workspace owner can fix it. Ask them to update billing, or open another workspace.
+              {suspended
+                ? "Contact support about it, or open another workspace."
+                : "Its billing needs attention, and only the workspace owner can fix it. Ask them to update billing, or open another workspace."}
             </Text>
           </Stack>
         </Stack>
@@ -55,7 +59,7 @@ export function WorkspaceUnavailableView({ workspaces }: { workspaces: Unavailab
                 </Text>
                 {!workspace.canOpen ? (
                   <Text fontSize="12px" color="fg.subtle">
-                    {workspace.paused ? "Paused until the owner resolves billing" : "Not available to your role"}
+                    {workspace.suspended ? "Suspended" : workspace.paused ? "Paused until the owner resolves billing" : "Not available to your role"}
                   </Text>
                 ) : null}
               </Box>
@@ -72,10 +76,12 @@ function Memberships() {
   const { session } = useSessionGate();
   return (
     <WorkspaceUnavailableView
+      suspended={session.memberships.find((membership) => membership.id === session.selection.workspaceId)?.status === "suspended"}
       workspaces={session.memberships.map((membership) => ({
         id: membership.id,
         name: membership.isPersonal ? "Personal workspace" : membership.name,
         paused: membership.status !== "active",
+        suspended: membership.status === "suspended",
         canOpen: workspaceCapabilities(membership)["content.view"],
       }))}
     />

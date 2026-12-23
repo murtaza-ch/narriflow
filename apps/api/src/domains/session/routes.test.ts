@@ -93,6 +93,7 @@ function deps(over: Partial<SessionRouteDeps> = {}): SessionRouteDeps {
         maxUploadSeconds: 600,
       })),
     } as never,
+    exitSupportSession: mock(async () => ({})) as never,
     authContinuation: { issuerUrl: "https://clerk.example.com", consentOrigin: null },
     ...over,
   };

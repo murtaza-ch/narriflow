@@ -4,7 +4,8 @@ import { WorkspaceOperationError } from "./workspace.service";
 
 /**
  * The check every credential or connection write makes inside its own transaction, before it writes: the
- * Workspace is not `closed`, and the acting person is still an active member (not deleted) with the capability.
+ * Workspace is not `closed`, and the acting person is still an active member (not deleted or suspended) with the
+ * capability.
  *
  * `requireActor` before provider I/O is not enough. A callback waits on provider HTTP while closure commits, and
  * would then save live tokens into a Workspace that has none left. `FOR KEY SHARE` on the Workspace row waits for
@@ -27,7 +28,7 @@ export async function requireActiveCredentialActor(
 	const members = await tx.$queryRaw<Array<{ role: string }>>`SELECT m.role::text AS role
 		FROM "WorkspaceMember" m
 		JOIN "User" u ON u.id = m."userId"
-		WHERE m."workspaceId" = ${input.workspaceId}::uuid AND m."userId" = ${input.actorUserId}::uuid AND u."deletedAt" IS NULL`;
+		WHERE m."workspaceId" = ${input.workspaceId}::uuid AND m."userId" = ${input.actorUserId}::uuid AND u."deletedAt" IS NULL AND u."suspendedAt" IS NULL`;
 	const member = members[0];
 	if (!member) throw new WorkspaceOperationError("workspace_access_denied", "You do not have access to this Workspace");
 	if (!workspaceAllowsCapability({ role: member.role as WorkspaceAccessRole, status: workspace.status as WorkspaceAccessStatus }, input.capability))

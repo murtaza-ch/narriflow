@@ -5,7 +5,7 @@ One module, `packages/services/src/platform-metrics.ts`, defines every business 
 - **The daily Discord summary.** The 00:00 UTC cron posts the last 24 hours against the day before, plus the last 7 days against the week before. It runs even when that night's maintenance fails. It holds counts, rates, durations and failure codes only, never a Workspace or a person. A 7-day figure that the Free Project purge thins is marked `*` and shows no change (see [Retention](#retention)). Setup is in [Alerting](alerting.md).
 - **The metrics script.** It prints the full tables.
 
-The hourly alerts in `operational-health.ts` read the same SQL definitions (`sharedMetricSql`), so an alert and a metric never disagree. A future admin page can return `readPlatformMetrics` unchanged: the result is plain JSON.
+The hourly alerts in `operational-health.ts` read the same SQL definitions (`sharedMetricSql`), so an alert and a metric never disagree. The admin dashboard's Overview and Revenue pages read it through `admin/metrics.ts`.
 
 ## Running the script
 
@@ -45,14 +45,14 @@ Windows use the row's own time column, `from <= time < to`, in UTC. Each source 
 | Time to clips p50/p90 | Project created to its first successful generation across the Project's retained history, counted when that first result falls in the window. A rerun never counts again. A Project whose older generation outcome retention already removed may have had an earlier first result, so it is left out and `timeToClips` is listed under `incomplete` | `WorkspaceEvent`, `WorkspaceEventKey`, `Project.createdAt` |
 | Queue wait p50/p90, per function | Attempt admitted to process started: Modal's queue and cold start | `ExecutionAttempt` |
 | Lost jobs | Dead-lettered dispatches plus expired attempts | `ExecutionDispatch.deadLetteredAt`, `ExecutionAttempt.finishedAt` |
-| Subscriptions | Tier changes: new (from Free), upgraded, downgraded, cancelled (to Free), by tier | `WorkspaceBillingTransition.effectiveAt` |
-| Churn, by plan | Workspaces paid at the window's start that were not paid at its end, over those paid at the start. Paid means a paid tier on an active Workspace, as MRR counts it, so a restricted Workspace has left paid. A Workspace leaves at its `closedAt`: one paid at the start and closed in the window counts in the starting cohort and as churned | `WorkspaceBillingTransition`, `Workspace` |
-| Estimated MRR, by plan | Active paid Workspaces now, at list price, annual over twelve, Business seats added. A point-in-time figure, not history. Stripe's Billing overview is the true figure | `Workspace`, `WorkspaceBillingAccount`, `pricing.ts` |
+| Subscriptions | Tier changes: new (from Free), upgraded, downgraded, cancelled (to Free), by tier. A complimentary (`trialing`) plan counts as Free | `WorkspaceBillingTransition.effectiveAt` |
+| Churn, by plan | Workspaces paid at the window's start that were not paid at its end, over those paid at the start. Paid means a paid tier on an active Workspace, as MRR counts it, so a restricted or suspended Workspace has left paid and a complimentary (`trialing`) one never counts. A Workspace leaves at its `closedAt`: one paid at the start and closed in the window counts in the starting cohort and as churned | `WorkspaceBillingTransition`, `Workspace` |
+| Estimated MRR, by plan | Active paid Workspaces now, at list price, annual over twelve, Business seats added. Complimentary (`trialing`) plans are left out. The admin dashboard rebuilds past days from `WorkspaceBillingTransition` at today's interval and seats. Stripe's Billing overview is the true figure | `Workspace`, `WorkspaceBillingAccount`, `pricing.ts` |
 | Cost | Modal seconds of attempts that ran on Modal (a `modal_execution` dispatch) times the function's rate, transcribed audio times the Scribe rate, plus shared invoices. A laptop fetch shares `fetch_source` but is not billed | `ExecutionAttempt`, `ExecutionDispatch`, `Transcript`, `operating-cost-rates.ts` |
 | Revenue and margin | Revenue is the window's share of list price for each Workspace's plan at the window's start. Margin is all revenue less all cost, unattributed cost included. When a Workspace paid at the start has no billing interval, or a Business one no seat count (deleting the Stripe customer clears both), its price would be a guess: `margin` is listed under `incomplete` and Discord shows it as "est." | The rows above |
 | Margin by plan, worst 10 Workspaces | The same, per plan at the window's start and per Workspace. Cost here excludes "no Workspace named" | The rows above |
 
-A plan at the window's start is rebuilt from `WorkspaceBillingTransition`: the state before each Workspace's first transition at or after the start, else its plan now. Transitions record tier and status only, so billing interval and seats are today's. Closing a Workspace writes no transition, so a Workspace is closed from its `closedAt`, and a `closed` status read for a time before it counts as active.
+A plan at the window's start is rebuilt from `WorkspaceBillingTransition`: the state before each Workspace's first transition at or after the start, else its plan now. Transitions record tier and status only, so billing interval and seats are today's. Closing a Workspace writes no transition, so a Workspace is closed from its `closedAt`, and a `closed` status read for a time before it counts as active. Suspension works the same way from `suspendedAt`.
 
 ## Retention
 

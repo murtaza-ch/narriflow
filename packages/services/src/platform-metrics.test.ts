@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { BUSINESS_ADDITIONAL_SEAT_PRICE_CENTS, PLAN_CATALOG } from "@narriflow/validators";
 import { modalUsdPerSecond, TRANSCRIPTION_USD_PER_HOUR } from "./operating-cost-rates";
 import {
-  buildCost, classifyTierChange, missingPriceInputs, costScales, incompleteSections, latestInvoices, metricWindows, monthlyRevenueUsd, monthWindow, PURGEABLE_SECTIONS, readMonthUsage, readPlatformMetrics,
+  buildCost, classifyTierChange, missingPriceInputs, costScales, incompleteSections, latestInvoices, metricWindows, monthlyRevenueUsd, monthWindow, PURGEABLE_SECTIONS, readMonthUsage, readMrrHistory, readMrrRows, readPlatformMetrics, runningCounts,
   readWindowRows, type CostRow, type PlanRow,
 } from "./platform-metrics";
 
@@ -165,7 +165,41 @@ describe("window reads", () => {
   test("a Workspace closed in the window was active at its start and closed at its end", async () => {
     const plans = (await texts())("plans");
     expect(plans).toContain(`WHEN workspace."closedAt" <= `);
-    expect(plans).toContain(`COALESCE(NULLIF(COALESCE(plan_start.status, workspace.status::text), 'closed'), 'active')`);
+    expect(plans).toContain(`COALESCE(NULLIF(NULLIF(COALESCE(plan_start.status, workspace.status::text), 'closed'), 'suspended'), 'active')`);
+  });
+  test("a complimentary plan is in no revenue or paid count", async () => {
+    const read = await texts();
+    for (const marker of ["plans", "cost"]) {
+      expect(read(marker)).toContain(`ELSE provider_start."providerStatus" END) = 'trialing' THEN 'trialing'`);
+    }
+    // Both sides of a change: the plan it leaves and the plan it moves to.
+    expect(read("subscriptions")).toContain(`WHEN past."providerStatus" = 'trialing' THEN 'free'`);
+    expect(read("subscriptions")).toContain(`WHEN moved."providerStatus" = 'trialing' THEN 'free'`);
+    const current: string[] = [];
+    const database = { $queryRaw: async (query: Prisma.Sql) => { current.push(query.text); return []; } } as never;
+    await readMrrRows(database);
+    await readMrrHistory(database, [end]);
+    expect(current[0]).toContain(`account."providerStatus" IS DISTINCT FROM 'trialing'`);
+    expect(current[1]).toContain(`state.provider IS DISTINCT FROM 'trialing'`);
+  });
+  test("a suspended Workspace is still billed, so it stays in revenue and paid counts", async () => {
+    const read = await texts();
+    for (const marker of ["plans", "cost"]) expect(read(marker)).not.toContain(`workspace."suspendedAt"`);
+    const current: string[] = [];
+    const database = { $queryRaw: async (query: Prisma.Sql) => { current.push(query.text); return []; } } as never;
+    await readMrrRows(database);
+    await readMrrHistory(database, [end]);
+    expect(current[0]).toContain(`workspace.status IN ('active', 'suspended')`);
+    expect(current[1]).not.toContain(`workspace."suspendedAt"`);
+  });
+  test("revenue history adds up who joined and left each plan before every instant", () => {
+    const change = (point: number, tier: string, workspaces: number, seats = 0) => ({ point, tier, interval: "month", workspaces, seats });
+    expect(runningCounts([change(2, "pro", -1, -3), change(0, "pro", 2, 3), change(1, "creator", 1), change(3, "creator", -1)], 4)).toEqual([
+      change(0, "pro", 2, 3),
+      change(1, "pro", 2, 3), change(1, "creator", 1),
+      change(2, "pro", 1), change(2, "creator", 1),
+      change(3, "pro", 1),
+    ]);
   });
   test("published posts are grouped one row per post", async () => {
     expect((await texts())("social_successes")).toContain("GROUP BY 1, 2");

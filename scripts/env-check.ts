@@ -42,6 +42,8 @@ export interface EnvironmentFiles {
   api: EnvironmentValues;
   web: EnvironmentValues;
   db: EnvironmentValues;
+  /** `apps/admin/.env.local`, absent on machines that do not run the admin dashboard. */
+  admin?: EnvironmentValues;
 }
 
 /** Variable name prefixes that belong to the API: a web file should not carry them. */
@@ -79,7 +81,28 @@ function sameWhenEither(a: EnvironmentValues, aKey: string, b: EnvironmentValues
   if ((a[aKey]?.trim() ?? "") !== (b[bKey]?.trim() ?? "")) issues.push({ message });
 }
 
-export function checkEnvironmentValues({ api, web, db }: EnvironmentFiles): EnvironmentCheckIssue[] {
+/** The dashboard is a browser bundle with its own origin; its file is checked only where one exists. */
+function checkAdmin(api: EnvironmentValues, admin: EnvironmentValues | undefined, issues: EnvironmentCheckIssue[]) {
+  const adminOrigin = originOf(api.ADMIN_ORIGIN);
+  if (api.ADMIN_ORIGIN?.trim() && (!adminOrigin || adminOrigin === originOf(api.WEB_ORIGIN))) {
+    issues.push({ message: "api ADMIN_ORIGIN must be an origin of its own, not the web origin" });
+  }
+  if (!admin) return;
+  if (!adminOrigin) issues.push({ message: "api is missing ADMIN_ORIGIN, so it answers 404 to the admin dashboard" });
+  for (const [adminKey, apiKey] of [["VITE_API_URL", "API_ORIGIN"], ["VITE_WEB_URL", "WEB_ORIGIN"]] as const) {
+    const value = required(admin, adminKey, "admin", issues);
+    if (value && originOf(value) !== originOf(api[apiKey])) {
+      issues.push({ message: `admin ${adminKey} and api ${apiKey} are not the same origin` });
+    }
+  }
+  required(admin, "VITE_CLERK_PUBLISHABLE_KEY", "admin", issues);
+  sameWhenEither(api, "CLERK_PUBLISHABLE_KEY", admin, "VITE_CLERK_PUBLISHABLE_KEY", "api CLERK_PUBLISHABLE_KEY and admin VITE_CLERK_PUBLISHABLE_KEY do not agree", issues);
+  for (const name of Object.keys(admin)) {
+    if (!name.startsWith("VITE_")) issues.push({ message: `admin env file holds ${name}; it takes only VITE_ settings, which are public` });
+  }
+}
+
+export function checkEnvironmentValues({ api, web, db, admin }: EnvironmentFiles): EnvironmentCheckIssue[] {
   const issues: EnvironmentCheckIssue[] = [];
   const apiDatabase = required(api, "DATABASE_URL", "api", issues);
   const dbDatabase = required(db, "DATABASE_URL", "db", issues);
@@ -152,6 +175,7 @@ export function checkEnvironmentValues({ api, web, db }: EnvironmentFiles): Envi
       issues.push({ message: `api still configures obsolete ${name}` });
     }
   }
+  checkAdmin(api, admin, issues);
   return issues;
 }
 
@@ -188,6 +212,8 @@ export const ENVIRONMENT_FILES = {
   db: "packages/db/.env",
 } as const;
 
+export const ADMIN_ENVIRONMENT_FILE = "apps/admin/.env.local";
+
 export function runEnvironmentCheck(root = process.cwd()): { issues: EnvironmentCheckIssue[]; warnings: string[] } {
   const issues: EnvironmentCheckIssue[] = [];
   for (const name of [".env", ".env.local", ".env.development", ".env.development.local", ".env.test", ".env.test.local", ".env.production", ".env.production.local"]) {
@@ -200,6 +226,8 @@ export function runEnvironmentCheck(root = process.cwd()): { issues: Environment
   const files = Object.fromEntries(
     Object.entries(ENVIRONMENT_FILES).map(([label, path]) => [label, readEnvFile(resolve(root, path))]),
   ) as unknown as EnvironmentFiles;
+  const adminFile = resolve(root, ADMIN_ENVIRONMENT_FILE);
+  if (existsSync(adminFile)) files.admin = readEnvFile(adminFile);
   const leftovers = webBackendVariables(files.web);
   const config = ts.readConfigFile(resolve(root, "apps/api/wrangler.jsonc"), ts.sys.readFile);
   return {

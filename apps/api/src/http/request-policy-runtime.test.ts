@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { ClerkEmailConflictError, ClerkIdentityDeletedError, isWorkspaceId, type AppUser, type VerifiedClerkIdentity, type WorkspaceActorContext } from "@narriflow/auth";
+import { AccountSuspendedError, ClerkEmailConflictError, ClerkIdentityDeletedError, isWorkspaceId, type AppUser, type VerifiedClerkIdentity, type WorkspaceActorContext } from "@narriflow/auth";
 import { createRequestPolicyRuntime, type RequestPolicyRuntimeOptions } from "./request-policy-runtime";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -120,6 +120,11 @@ describe("identity outcomes are not server errors", () => {
   test("an email owned by another live identity is a typed 409", async () => {
     const { built, request } = runtime({ loadAppUser: mock(async () => { throw new ClerkEmailConflictError("clerk-1"); }) });
     await expect(built.actorsFor(request()).workspace()).rejects.toMatchObject({ failure: { status: 409, code: "account_email_conflict" } });
+  });
+
+  test("a suspended account is a typed 403", async () => {
+    const { built, request } = runtime({ loadAppUser: mock(async () => { throw new AccountSuspendedError("clerk-1"); }) });
+    await expect(built.actorsFor(request()).workspace()).rejects.toMatchObject({ failure: { status: 403, code: "account_suspended" } });
   });
 
   test("an unrecognised failure is still an error", async () => {

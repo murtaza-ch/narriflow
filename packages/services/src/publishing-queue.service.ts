@@ -228,7 +228,7 @@ export const publishingQueue = {
 			// The source stays out of the request: the same key through another transport replays.
 			input: { clipId: input.clipId, exportId: input.exportId, socialAccountId: input.socialAccountId, caption: input.caption ?? null },
 			authorize: async () => {
-				tier = (await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "publishing.manage")).pricingTier;
+				tier = (await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "publishing.manage", options.mutation)).pricingTier;
 			},
 			beforeAccept: options.mutation.beforeAccept,
       beforeMutation: options.mutation.beforeMutation,
@@ -536,8 +536,8 @@ async function refuseUnusableQueueAccounts(workspaceId: string, accountIds: stri
 	const prisma = requirePrisma();
 	const workspace = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { pricingTier: true } });
 	requirePlanFeature(workspace?.pricingTier, "publishing.schedule");
-	const { used } = await readPublishableSocialAccountIds(prisma, workspaceId, workspace?.pricingTier);
-	throw socialAccountBeyondPlanError(workspace?.pricingTier, used);
+	const { used, slots } = await readPublishableSocialAccountIds(prisma, workspaceId, workspace?.pricingTier);
+	throw socialAccountBeyondPlanError(workspace?.pricingTier, used, slots);
 }
 
 function readActiveAccounts(workspaceId: string, accountIds: string[]) {

@@ -110,6 +110,13 @@ export interface SessionBootstrap {
    */
   usage: WorkspaceUsage | null;
   authContinuation: AuthContinuationConfig;
+  /** Present only in a support session: staff are viewing this Workspace as the customer. */
+  supportSession?: {
+    id: string;
+    expiresAt: string;
+    workspaceName: string;
+    customer: { name: string | null; email: string | null };
+  };
 }
 
 /** `POST /api/session/workspace-selection` and `POST /api/invites/:token/accept`. */

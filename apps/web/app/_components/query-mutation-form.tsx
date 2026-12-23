@@ -2,6 +2,7 @@
 
 import { Stack, Text } from "@chakra-ui/react";
 import { CONNECTION_FAILURE_MESSAGE, describeApiFailure, isApiError } from "@narriflow/api-client";
+import { API_PLATFORM_ERROR_CODES } from "@narriflow/validators/api/errors";
 import { Button } from "@narriflow/ui/components/button";
 import type { UseMutationResult } from "@tanstack/react-query";
 import type { FormEvent, FormHTMLAttributes, ReactNode } from "react";
@@ -25,6 +26,13 @@ function browserFailure(error: unknown): BrowserRequestFailure | null {
   };
 }
 
+/** A support session's refusal: the server's own words explain it, and retrying cannot help. */
+function supportRefusal(error: unknown): string | null {
+  if (!isApiError(error)) return null;
+  const { supportSessionViewOnly, supportSessionEnded } = API_PLATFORM_ERROR_CODES;
+  return error.code === supportSessionViewOnly || error.code === supportSessionEnded ? error.message : null;
+}
+
 /**
  * What to tell the person about a failed request, or null when nothing should
  * be shown (`superseded`: they switched Workspace or signed out meanwhile, so
@@ -35,6 +43,8 @@ export function apiErrorMessage(error: unknown, fallback: string): string | null
   const { kind } = describeApiFailure(error);
   if (kind === "superseded") return null;
   if (kind === "offline") return CONNECTION_FAILURE_MESSAGE;
+  const refusal = supportRefusal(error);
+  if (refusal) return refusal;
   const failure = browserFailure(error);
   if (!failure) return fallback;
   const destination = typeof window === "undefined" ? "/home" : window.location.pathname;
@@ -71,6 +81,14 @@ export function QueryLoadError({
 }) {
   const message = apiErrorMessage(error, `${what} could not be loaded.`);
   if (message === null) return null;
+  const refusal = supportRefusal(error);
+  if (refusal) {
+    return (
+      <Text role="status" fontSize="13px" color="fg.muted">
+        {refusal}
+      </Text>
+    );
+  }
   const supportId = apiErrorSupportId(error);
   return (
     <Stack gap="3" role="alert" align="flex-start">

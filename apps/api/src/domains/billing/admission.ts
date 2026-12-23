@@ -17,7 +17,7 @@ export const billingAdmission = {
   "POST /billing/checkout": { kind: "workspace", capability: "billing.manage" },
   "POST /billing/checkout/return": { kind: "workspace", capability: "billing.manage" },
   "POST /billing/portal": { kind: "workspace", capability: "billing.manage" },
-  "GET /billing/state": { kind: "workspace", capability: "content.view" },
+  "GET /billing/state": { kind: "workspace", capability: "content.view", support: true },
   "POST /billing/plan-change/preview": { kind: "workspace", capability: "billing.manage" },
   "POST /billing/plan-change/confirm": { kind: "workspace", capability: "billing.manage" },
   "POST /billing/plan-change/payment": { kind: "workspace", capability: "billing.manage" },

@@ -6,6 +6,7 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
+    "./admin/*": "./src/admin/*.ts",
     "./media-cleanup-runtime": "./src/media-cleanup-runtime.ts",
     "./library-index": "./src/library-index.ts",
     "./library-index-runtime": "./src/library-index-runtime.ts",
@@ -719,6 +720,7 @@
     "./render-input-snapshot": "./src/render-input-snapshot.ts",
     "./billing-reconciliation": "./src/billing-reconciliation.ts",
     "./billing-reconciliation-runtime": "./src/billing-reconciliation-runtime.ts",
+    "./workspace-billing-staff": "./src/workspace-billing-staff.ts",
     "./publication-execution": "./src/publication-execution.ts",
     "./publication-cleanup": "./src/publication-cleanup.ts",
     "./social-publication-platform": "./src/social-publication-platform.ts",

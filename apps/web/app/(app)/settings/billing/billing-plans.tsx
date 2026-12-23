@@ -40,6 +40,7 @@ import {
   formatBillingChangeDate,
   type LibraryHoldings,
   planChangeNeedsLibraryFigures,
+  type EffectiveLimits,
   planChangeQuotePresentation,
   stripeInvoicePaymentUrl,
 } from "@/lib/billing-plan-change";
@@ -82,6 +83,7 @@ export function BillingPlans({
   focusTier = null,
   requestedInterval = null,
   api,
+  limits,
   onViewChange,
 }: {
   initialView: WorkspaceBillingView;
@@ -95,6 +97,8 @@ export function BillingPlans({
   /** The interval the upgrade prompt showed. */
   requestedInterval?: BillingInterval | null;
   api: BillingPlansApi;
+  /** The Workspace's limits now, so a plan change is described with any staff raise. */
+  limits?: EffectiveLimits;
   /** A newer verified view: the container stores it and refreshes what depends on the plan. */
   onViewChange: (view: WorkspaceBillingView) => void;
 }) {
@@ -130,7 +134,7 @@ export function BillingPlans({
   });
   const status = billingStatusPresentation(view);
   const quotePresentation = quote
-    ? planChangeQuotePresentation(quote, view.planChange?.state === "scheduled" ? view.planChange : null, view.plan, libraryHoldings)
+    ? planChangeQuotePresentation(quote, view.planChange?.state === "scheduled" ? view.planChange : null, view.plan, libraryHoldings, limits)
     : null;
   const mayStartCheckout = canStartBillingCheckout({
     view,
@@ -344,7 +348,7 @@ export function BillingPlans({
       // A failed library read is not a failed review: the warning then states the caps without figures.
       const [next, holdings] = await Promise.all([
         planChange(() => api.previewPlanChange({ clientIdempotencyKey: crypto.randomUUID(), tier, interval })),
-        planChangeNeedsLibraryFigures(view.plan, tier) ? api.readLibraryHoldings().catch(() => null) : Promise.resolve(null),
+        planChangeNeedsLibraryFigures(view.plan, tier, limits) ? api.readLibraryHoldings().catch(() => null) : Promise.resolve(null),
       ]);
       setLibraryHoldings(holdings);
       setQuote(next);
@@ -512,7 +516,7 @@ export function BillingPlans({
         </Flex>
       </Box>
 
-      {view.plan === "business" ? (
+      {view.plan === "business" && !view.complimentary ? (
         <SettingsCard icon={<Users size={16} />} title="Seats" description="Admins and Editors are billed per seat.">
           <Stack gap="1">
             <SettingRow

@@ -22,12 +22,29 @@ async function append(tx: Tx, row: WorkspaceBillingAccount) {
   return record.reference;
 }
 
+/** A command's claim is a version 8 UUID, so queueing can tell it from a reconcile's. */
+export function commandClaimId(): string {
+  const id = crypto.randomUUID();
+  return `${id.slice(0, 14)}8${id.slice(15)}`;
+}
+
+/** A newer due fact makes a reconcile's read stale, so its claim goes. A command
+ * is still changing the provider: its live claim stays and the reconcile waits for it. */
+export function claimSurvivesQueueing(attemptId: string | null, leaseExpiresAt: Date | null, now: Date): boolean {
+  return attemptId?.[14] === "8" && leaseExpiresAt !== null && leaseExpiresAt > now;
+}
+
 /** Caller owns the billing mutation transaction and takes epoch before usage
- * locks. A changed due fact revokes the preceding provider claim. */
+ * locks. A changed due fact revokes the preceding reconcile's claim. */
 async function bindBillingReconciliation(tx: Tx, workspaceId: string) {
   const { epoch } = await tx.executionEpoch.findUniqueOrThrow({ where: { id: 1 } });
+  await tx.$queryRaw`SELECT "id" FROM "WorkspaceBillingAccount" WHERE "workspaceId"=${workspaceId}::uuid FOR UPDATE`;
+  const held = await tx.workspaceBillingAccount.findUniqueOrThrow({ where: { workspaceId } });
+  const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
+  if (!clock) throw new Error("billing_clock_unavailable");
+  const keep = held.reconciliationEpoch === epoch && claimSurvivesQueueing(held.reconcileAttemptId, held.leaseExpiresAt, clock.now);
   return tx.workspaceBillingAccount.update({ where: { workspaceId }, data: {
-    reconciliationEpoch: epoch, reconciliationGeneration: { increment: 1 }, reconcileAttemptId: null, leaseExpiresAt: null,
+    reconciliationEpoch: epoch, reconciliationGeneration: { increment: 1 }, ...(keep ? {} : { reconcileAttemptId: null, leaseExpiresAt: null }),
   } });
 }
 export async function queueBillingReconciliation(tx: Tx, workspaceId: string): Promise<ExecutionDispatchReference> {

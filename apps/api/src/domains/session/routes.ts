@@ -4,6 +4,7 @@ import type {
   selectListedWorkspace,
   selectWorkspaceForActor,
 } from "@narriflow/auth";
+import { type exitSupportSession } from "@narriflow/services/admin/support-sessions";
 import { type projectService } from "@narriflow/services/project.service";
 import { type workspaceMembershipService } from "@narriflow/services/workspace-membership.service";
 import { type workspaceService } from "@narriflow/services/workspace.service";
@@ -20,11 +21,13 @@ import {
   workspaceCapabilities,
   workspaceSelectionRequestSchema,
 } from "@narriflow/validators/api/session";
-import { createRouteApp, getSignedInActor } from "../../http/admission";
-import { WORKSPACE_HEADER } from "../../http/request-policy-runtime";
+import { createRouteApp, getActor, getSignedInActor } from "../../http/admission";
+import { COMMON_FAILURES, requestIdOf } from "../../http/errors";
+import { AuthenticatedRequestFailure } from "../../http/request-policy";
+import { type BrowserActorScope, WORKSPACE_HEADER, workspaceSelectionChanged } from "../../http/request-policy-runtime";
 import { validate } from "../../http/route";
 import { sessionAdmission as access } from "./admission";
-import { projectMemberships, toSessionUser, toUsage } from "./projection";
+import { projectMemberships, readSupportMemberships, toSessionUser, toUsage } from "./projection";
 
 /** Services the session routes call. `runtime.ts` supplies the production instances. */
 export interface SessionRouteDeps {
@@ -35,6 +38,7 @@ export interface SessionRouteDeps {
   workspaceService: Pick<typeof workspaceService, "getAvatarUrls" | "presignAvatarUrls" | "getInvitePreview">;
   workspaceMembershipService: Pick<typeof workspaceMembershipService, "acceptInvite">;
   projectService: Pick<typeof projectService, "getAuthorizedUsageSummary">;
+  exitSupportSession: typeof exitSupportSession;
   /** Validated Clerk origins for client navigation; never request-supplied. */
   authContinuation: AuthContinuationConfig;
 }
@@ -62,6 +66,37 @@ export function createSessionRoutes(deps: SessionRouteDeps) {
     };
   }
 
+  /**
+   * The bootstrap of a support session. It provisions nothing and names one
+   * Workspace: the customer's other Workspaces are not part of the session.
+   */
+  async function supportBootstrap(actor: BrowserActorScope): Promise<SessionBootstrap> {
+    const capabilities = workspaceCapabilities(actor);
+    const [memberships, usage] = await Promise.all([
+      readSupportMemberships(deps, actor),
+      capabilities["content.view"] ? deps.projectService.getAuthorizedUsageSummary(actor).then(toUsage) : null,
+    ]);
+    const session = actor.supportSession;
+    if (!session) throw new Error("A support bootstrap needs a support session");
+    return {
+      user: toSessionUser(actor),
+      memberships,
+      selection: { workspaceId: actor.workspaceId, workspaceSelectionChanged: false },
+      capabilities,
+      usage,
+      authContinuation: deps.authContinuation,
+      supportSession: {
+        id: session.id,
+        expiresAt: session.expiresAt.toISOString(),
+        workspaceName: actor.workspaceName,
+        customer: {
+          name: [actor.firstName, actor.lastName].filter(Boolean).join(" ") || null,
+          email: actor.primaryEmail,
+        },
+      },
+    };
+  }
+
   return createRouteApp(access)
     // Provisions the user on first use, so it is idempotent despite GET. It lists memberships
     // without enforcing any one Workspace's status, so recovery pages work from a restricted one.
@@ -69,6 +104,13 @@ export function createSessionRoutes(deps: SessionRouteDeps) {
       const user = getSignedInActor(c);
       // Identity-only client requests never carry the header, so the hint may also come as a query parameter.
       const hint = c.req.header(WORKSPACE_HEADER)?.trim() || c.req.valid("query").workspaceId;
+      if (user.supportSession) {
+        const actor = getActor(c);
+        // Admission compared the header; this is the query form of the same hint.
+        if (hint && hint !== actor.workspaceId) throw workspaceSelectionChanged();
+        c.header("X-Workspace-Id", actor.workspaceId);
+        return c.json(await supportBootstrap(actor), 200);
+      }
       // The listing is the live membership read, so it also answers which Workspace
       // applies and proves access to each avatar. Only first use reads anything more.
       let listed = await deps.listUserWorkspaces(user.actorUserId);
@@ -100,6 +142,18 @@ export function createSessionRoutes(deps: SessionRouteDeps) {
         authContinuation: deps.authContinuation,
       };
       return c.json(body, 200);
+    })
+
+    // The web app's Exit. Admission has already proven whose session this is and that it is live.
+    .post("/session/support-session/end", async (c) => {
+      const session = getSignedInActor(c).supportSession;
+      if (!session) throw new AuthenticatedRequestFailure(COMMON_FAILURES.notFound);
+      await deps.exitSupportSession(
+        { id: session.id, workspaceId: getActor(c).workspaceId },
+        session.staff,
+        requestIdOf(c),
+      );
+      return c.json({ ended: true as const }, 200);
     })
 
     // Validates live membership only. The browser stores the hint; nothing later trusts that storage.

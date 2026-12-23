@@ -22,6 +22,9 @@ export function projectViewOnlyNote(context: {
 }): ProjectViewOnlyNote | null {
 	if (workspaceAllowsCapability(context, "content.edit")) return null;
 	const owner = context.role === "owner";
+	if (context.status === "suspended") {
+		return { message: "This workspace is suspended. Contact support.", billingAction: null };
+	}
 	if (context.status === "pending_payment") {
 		return owner
 			? { message: "Finish billing setup to edit, render or publish this project.", billingAction: "Complete setup" }

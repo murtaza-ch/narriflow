@@ -57,8 +57,8 @@ async function lockRuleActor(tx: Tx, rule: Pick<AutopilotRule,"workspaceId"|"cre
 }
 async function actorAvailable(tx: Tx, rule: Pick<AutopilotRule,"workspaceId"|"createdByUserId">) {
   if (!rule.createdByUserId) return false;
-  const member = await tx.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: rule.workspaceId, userId: rule.createdByUserId } }, include: { user: { select: { deletedAt: true } }, workspace: { select: { status: true } } } });
-  return !!member && !member.user.deletedAt && roleHasWorkspaceCapability(member.role,"processing.consume") && workspaceAllowsCapability({ role: member.role, status: member.workspace.status },"processing.consume");
+  const member = await tx.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: rule.workspaceId, userId: rule.createdByUserId } }, include: { user: { select: { deletedAt: true, suspendedAt: true } }, workspace: { select: { status: true } } } });
+  return !!member && !member.user.deletedAt && !member.user.suspendedAt && roleHasWorkspaceCapability(member.role,"processing.consume") && workspaceAllowsCapability({ role: member.role, status: member.workspace.status },"processing.consume");
 }
 /** Registers accepted metadata only. Physical execution rechecks every fence. */
 export async function recoverAutopilotRule(tx:Tx,id:string,wakeKind?:string):Promise<string[]>{

@@ -12,12 +12,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { createSealedValueCipher } from "./sealed-value-cipher";
 import { Prisma } from "@prisma/client";
 import {
+	resolvePricingTier,
 	socialPlatformSchema,
 	type SocialAccountSnapshot,
 	type SocialPlatform,
 } from "@narriflow/validators";
 import { SOCIAL_PROVIDER_CAPABILITIES } from "./social-publication-config";
-import { planLimits, requireWithinPlanLimit } from "./plan-features";
+import { requireWithinPlanLimit } from "./plan-features";
+import { readWorkspaceLimits } from "./workspace-limits";
 import {
 	lockWorkspaceSocialAccounts,
 	publishableSocialAccountIds,
@@ -401,7 +403,8 @@ export class SocialOAuthService {
 			orderBy: [{ platform: "asc" }, { createdAt: "desc" }],
 		});
 		// Every slot-holding account is listed, so the plan's choice can be made from these rows.
-		const eligible = publishableSocialAccountIds(actor.pricingTier, rows);
+		const limits = await readWorkspaceLimits(prisma, scope.workspaceId, resolvePricingTier(actor.pricingTier));
+		const eligible = publishableSocialAccountIds(actor.pricingTier, rows, limits.socialDestinations);
 		return rows.map((row) => toSnapshot(row, eligible.has(row.id)));
 	}
 
@@ -733,7 +736,7 @@ export class SocialOAuthService {
 	/**
 	 * Saves the destinations one OAuth grant returned, under the Workspace's
 	 * account lock. Reconnecting an account that already holds a slot is free;
-	 * a new or revoked one takes a free slot of the plan's `socialDestinations`.
+	 * a new or revoked one takes a free slot of the Workspace's `socialDestinations`.
 	 * Destinations beyond the free slots are skipped, in provider order, and
 	 * the grant is refused only when none could be saved.
 	 */
@@ -750,7 +753,7 @@ export class SocialOAuthService {
 			await lockWorkspaceSocialAccounts(tx, scope.workspaceId);
 			const workspace = await tx.workspace.findUnique({ where: { id: scope.workspaceId }, select: { pricingTier: true } });
 			const tier = workspace?.pricingTier ?? null;
-			const max = planLimits(tier).socialDestinations;
+			const max = (await readWorkspaceLimits(tx, scope.workspaceId, resolvePricingTier(tier))).socialDestinations;
 			let used = await tx.socialAccount.count({ where: { workspaceId: scope.workspaceId, ...SOCIAL_DESTINATION_SLOT_WHERE } });
 			const saved: Parameters<typeof toSnapshot>[0][] = [];
 			let skipped = 0;
@@ -814,7 +817,7 @@ export class SocialOAuthService {
 			}
 			if (skipped > 0) {
 				// Nothing could be saved, so the grant is refused with the plan's limit.
-				if (saved.length === 0) requireWithinPlanLimit(tier, "socialDestinations", used, 1);
+				if (saved.length === 0) requireWithinPlanLimit(tier, "socialDestinations", used, 1, max);
 				console.warn(JSON.stringify({
 					level: "warn",
 					message: "social_accounts_skipped_for_plan_limit",

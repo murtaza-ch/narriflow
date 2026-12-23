@@ -111,6 +111,10 @@ async function fakeApi(input: string | URL | Request, init?: RequestInit): Promi
         inFlight: 0,
         inFlightLimit: 1,
         maxUploadSeconds: 600,
+        planCredits: 60,
+        grantedCredits: 0,
+        socialDestinations: 0,
+        libraryStorageBytes: 0,
       },
     };
     return json(body, selected.id);
@@ -129,6 +133,7 @@ async function fakeApi(input: string | URL | Request, init?: RequestInit): Promi
       selected.id,
     );
   }
+  if (url.pathname === "/api/workspace/notices") return json({ announcements: [] }, selected.id);
   // Billing state never answers; the page must not wait for it.
   if (url.pathname === "/api/billing/state") return new Promise<Response>(() => undefined);
   return json({ ok: true }, selected.id);

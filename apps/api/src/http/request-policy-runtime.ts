@@ -1,4 +1,5 @@
 import {
+  AccountSuspendedError,
   type AppUser,
   ClerkDirectoryUnavailableError,
   ClerkEmailConflictError,
@@ -9,15 +10,20 @@ import {
   isWorkspaceId,
   readWorkspaceRequestActor,
   type ClerkUserDirectory,
-  type PlatformActor,
-  resolvePlatformActor,
   resolveScopedWorkspaceContext,
+  resolveStaffActor,
+  type StaffActor,
   type StaffAllowlist,
+  type StaffDirectory,
+  staffDirectory,
+  supportSessionDirectory,
+  type SupportSessionDirectory,
   type VerifiedClerkIdentity,
   type WorkspaceActorContext,
 } from "@narriflow/auth";
 import { getPrismaClient } from "@narriflow/db/client";
 import { checkRateLimit } from "@narriflow/services/rate-limit";
+import { SUPPORT_SESSION_HEADER } from "@narriflow/validators/admin/support-sessions";
 import { resolveAuthenticatedProject } from "./project-admission";
 import {
   type ActorScope,
@@ -27,6 +33,7 @@ import {
   type AuthenticatedRequestPolicyDependencies,
   createAuthenticatedRequestPolicy,
 } from "./request-policy";
+import { resolveSupportActor, supportSessionEnded, supportSessionViewOnly } from "./support-session";
 
 export interface BrowserActorScope extends ActorScope, Omit<AppUser, "id"> {
   workspace: WorkspaceActorContext;
@@ -42,13 +49,28 @@ export interface SignedInActorScope
  * and operations of a single request, and is never shared across requests.
  */
 export interface RequestActors {
-  /** Verified Clerk identity, or null when no valid Bearer session exists. */
+  /** Any verified Clerk session, including one minted for the admin dashboard. */
+  session(): Promise<VerifiedClerkIdentity | null>;
+  /**
+   * The customer session: verified Clerk identity, or null when no valid Bearer
+   * session exists. A token minted for the admin origin is not one.
+   */
   identity(): Promise<VerifiedClerkIdentity | null>;
   signedIn(): Promise<SignedInActorScope | null>;
   /** Requires the explicit `X-Workspace-Id` selection to be a current membership. */
   workspace(): Promise<BrowserActorScope | null>;
-  /** Staff only: an exact server-side allowlist match on the verified identity. */
-  platform(): Promise<PlatformActor | null>;
+  /** A session whose audience is exactly the admin origin and that is not an impersonation. */
+  adminSession(): Promise<VerifiedClerkIdentity | null>;
+  /** The live staff record of `adminSession()`, read for this request. */
+  staff(): Promise<StaffActor | null>;
+  /**
+   * The view-only actor of the support session named by `X-Support-Session`, or
+   * null when nobody is signed in. A request with that header has no other
+   * customer actor: `identity`, `signedIn` and `workspace` refuse it, so only an
+   * admission that asks for this one can answer it. `workspace` also requires
+   * the Workspace hint to be the session's; `signed_in` refuses a different one.
+   */
+  support(admission: "signed_in" | "workspace"): Promise<BrowserActorScope | null>;
 }
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -77,11 +99,21 @@ export interface RequestPolicyRuntimeOptions {
    */
   isWorkspaceHint?(hint: string): boolean;
   staffAllowlist: StaffAllowlist;
+  /** The only `azp` that is staff. Null or absent: nobody is. */
+  adminOrigin?: string | null;
+  /** Defaults to the database. */
+  staffDirectory?: StaffDirectory;
+  /** Defaults to the database. */
+  supportSessions?: SupportSessionDirectory;
+  /** Defaults to the clock. */
+  supportSessionNow?: () => Date;
   policy: AuthenticatedRequestPolicyDependencies;
 }
 
 export interface RequestPolicyRuntime {
   policy: AuthenticatedRequestPolicy;
+  /** The shared limiter, for admissions that do not run through `policy`. */
+  rateLimit: AuthenticatedRequestPolicyDependencies["rateLimit"];
   /** Fresh actor promises for one request. Call again to re-verify, e.g. for each stream heartbeat. */
   actorsFor(request: Request): RequestActors;
 }
@@ -94,7 +126,24 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
   };
 }
 
-function workspaceSelectionChanged(): AuthenticatedRequestFailure {
+function browserActor(user: AppUser, context: WorkspaceActorContext): BrowserActorScope {
+  const { id, ...rest } = user;
+  return {
+    ...rest,
+    actorUserId: id,
+    workspaceId: context.workspaceId,
+    workspaceName: context.workspaceName,
+    workspaceOwnerUserId: context.workspaceOwnerUserId,
+    role: context.role,
+    status: context.status,
+    pricingTier: context.pricingTier,
+    isPersonalWorkspace: context.isPersonal,
+    workspaceSelectionChanged: context.workspaceSelectionChanged,
+    workspace: context,
+  };
+}
+
+export function workspaceSelectionChanged(): AuthenticatedRequestFailure {
   return new AuthenticatedRequestFailure({
     code: "workspace_selection_changed",
     category: "workspace_selection",
@@ -123,6 +172,15 @@ function emailConflict(): AuthenticatedRequestFailure {
   });
 }
 
+function accountSuspended(): AuthenticatedRequestFailure {
+  return new AuthenticatedRequestFailure({
+    code: "account_suspended",
+    category: "authorization",
+    status: 403,
+    message: "This account is suspended. Contact support.",
+  });
+}
+
 function authenticationUnavailable(): AuthenticatedRequestFailure {
   return new AuthenticatedRequestFailure({
     code: "authentication_unavailable",
@@ -136,10 +194,26 @@ function authenticationUnavailable(): AuthenticatedRequestFailure {
 export function createRequestPolicyRuntime(
   options: RequestPolicyRuntimeOptions,
 ): RequestPolicyRuntime {
+  async function loadUser(clerkUserId: string): Promise<AppUser | null> {
+    try {
+      return await options.loadAppUser(clerkUserId);
+    } catch (error) {
+      // The session is valid; only the Clerk directory lookup that
+      // provisions or refreshes the App User could not be answered.
+      if (error instanceof ClerkDirectoryUnavailableError) throw authenticationUnavailable();
+      // A deleted or unknown identity holds a token that no longer names anyone: sign it out (401), not a 500.
+      if (error instanceof ClerkIdentityDeletedError || isClerkNotFound(error)) return null;
+      if (error instanceof ClerkEmailConflictError) throw emailConflict();
+      if (error instanceof AccountSuspendedError) throw accountSuspended();
+      throw error;
+    }
+  }
+
   return {
     policy: createAuthenticatedRequestPolicy(options.policy),
+    rateLimit: options.policy.rateLimit,
     actorsFor(request) {
-      const identity = once(async () => {
+      const session = once(async () => {
         const result = await options.authenticate(request);
         if (result.status === "authenticated") return result.identity;
         if (result.status === "unavailable") {
@@ -147,20 +221,15 @@ export function createRequestPolicyRuntime(
         }
         return null;
       });
+      const supportToken = request.headers.get(SUPPORT_SESSION_HEADER);
+      const identity = once(async () => {
+        if (supportToken !== null) throw supportSessionViewOnly(request.method);
+        const verified = await session();
+        return verified && options.adminOrigin && verified.azp === options.adminOrigin ? null : verified;
+      });
       const appUser = once(async () => {
         const verified = await identity();
-        if (!verified) return null;
-        try {
-          return await options.loadAppUser(verified.clerkUserId);
-        } catch (error) {
-          // The session is valid; only the Clerk directory lookup that
-          // provisions or refreshes the App User could not be answered.
-          if (error instanceof ClerkDirectoryUnavailableError) throw authenticationUnavailable();
-          // A deleted or unknown identity holds a token that no longer names anyone: sign it out (401), not a 500.
-          if (error instanceof ClerkIdentityDeletedError || isClerkNotFound(error)) return null;
-          if (error instanceof ClerkEmailConflictError) throw emailConflict();
-          throw error;
-        }
+        return verified ? loadUser(verified.clerkUserId) : null;
       });
       const signedIn = once(async (): Promise<SignedInActorScope | null> => {
         const user = await appUser();
@@ -188,28 +257,51 @@ export function createRequestPolicyRuntime(
         if (!context || context.userId !== user.id) {
           throw workspaceSelectionChanged();
         }
-        const { id, ...rest } = user;
-        return {
-          ...rest,
-          actorUserId: id,
-          workspaceId: context.workspaceId,
-          workspaceName: context.workspaceName,
-          workspaceOwnerUserId: context.workspaceOwnerUserId,
-          role: context.role,
-          status: context.status,
-          pricingTier: context.pricingTier,
-          isPersonalWorkspace: context.isPersonal,
-          workspaceSelectionChanged: context.workspaceSelectionChanged,
-          workspace: context,
-        };
+        return browserActor(user, context);
       });
-      const platform = once(async () => {
-        const verified = await identity();
+      const adminSession = once(async () => {
+        const verified = await session();
+        if (!verified || !options.adminOrigin || supportToken !== null) return null;
+        // A missing audience is refused, and so is a session staff opened as someone else.
+        return verified.azp === options.adminOrigin && !verified.act ? verified : null;
+      });
+      const staff = once(async () => {
+        const verified = await adminSession();
         return verified
-          ? resolvePlatformActor(verified, options.staffAllowlist)
+          ? resolveStaffActor(verified, {
+              allowlist: options.staffAllowlist,
+              directory: options.staffDirectory ?? staffDirectory,
+              provision: loadUser,
+            })
           : null;
       });
-      return { identity, signedIn, workspace, platform };
+      const supportActor = once(async (): Promise<BrowserActorScope | null> => {
+        const verified = await session();
+        if (!verified) return null;
+        // The caller is the staff member in the customer app: never a dashboard or impersonation session.
+        const own = !verified.act && !(options.adminOrigin && verified.azp === options.adminOrigin);
+        const viewed = own && supportToken !== null
+          ? await resolveSupportActor({
+              token: supportToken,
+              identity: verified,
+              allowlist: options.staffAllowlist,
+              staffDirectory: options.staffDirectory ?? staffDirectory,
+              sessions: options.supportSessions ?? supportSessionDirectory,
+              now: options.supportSessionNow?.() ?? new Date(),
+            })
+          : null;
+        if (!viewed) throw supportSessionEnded();
+        return { ...browserActor(viewed.user, viewed.context), supportSession: viewed.supportSession };
+      });
+      async function support(admission: "signed_in" | "workspace") {
+        const actor = await supportActor();
+        if (!actor) return null;
+        const hint = request.headers.get(WORKSPACE_HEADER)?.trim() || undefined;
+        const required = admission === "workspace" || hint !== undefined;
+        if (required && hint !== actor.workspaceId) throw workspaceSelectionChanged();
+        return actor;
+      }
+      return { session, identity, signedIn, workspace, adminSession, staff, support };
     },
   };
 }
@@ -233,6 +325,7 @@ export function createProductionRequestPolicyRuntime(config: {
   authenticate: RequestPolicyRuntimeOptions["authenticate"];
   clerkClient: ClerkUserDirectory;
   staffAllowlist: StaffAllowlist;
+  adminOrigin: string | null;
 }): RequestPolicyRuntime {
   return createRequestPolicyRuntime({
     authenticate: config.authenticate,
@@ -242,6 +335,7 @@ export function createProductionRequestPolicyRuntime(config: {
     readWorkspaceActor: readWorkspaceRequestActor,
     isWorkspaceHint: isWorkspaceId,
     staffAllowlist: config.staffAllowlist,
+    adminOrigin: config.adminOrigin,
     policy: {
       async resolveProject(input) {
         const prisma = getPrismaClient();

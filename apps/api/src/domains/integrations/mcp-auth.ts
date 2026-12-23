@@ -29,7 +29,7 @@ export function createMcpAuth(config: ApiConfig, env: ApiEnvironment = readServi
     findUser: async (clerkId) => {
       const prisma = getPrismaClient();
       if (!prisma) throw new Error("Identity storage is unavailable");
-      return prisma.user.findFirst({ where: { clerkId, deletedAt: null }, select: { id: true } });
+      return prisma.user.findFirst({ where: { clerkId, deletedAt: null, suspendedAt: null }, select: { id: true } });
     },
   });
   return {

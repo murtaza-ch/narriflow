@@ -11,7 +11,7 @@ export const ingestAdmission = {
   "GET /ingest/rss/probes/:id": { kind: "workspace", capability: "processing.consume" },
   "POST /ingest/rss/preview": { kind: "workspace", capability: "processing.consume", rate: { scope: "workspace", prefix: "rss-preview", limit: 20 } },
   "POST /ingest/rss/import": { kind: "workspace", capability: "processing.consume", rate: { scope: "workspace", prefix: "rss-import", limit: 5 } },
-  "GET /ingest/:projectId": { kind: "project", capability: "content.view", projectParam: "projectId" },
+  "GET /ingest/:projectId": { kind: "project", capability: "content.view", projectParam: "projectId", support: true },
   "GET /ingest/:projectId/resume": { kind: "project", capability: "processing.consume", projectParam: "projectId" },
   "POST /ingest/:projectId/retry": { kind: "project", capability: "processing.consume", projectParam: "projectId" },
   "PUT /projects/:id/generation/draft": { kind: "project", capability: "content.edit", projectParam: "id" },

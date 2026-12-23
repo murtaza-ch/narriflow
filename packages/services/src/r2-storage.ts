@@ -523,13 +523,21 @@ export async function presignDownloadUrl(params: {
   expiresIn?: number;
   fileName?: string;
   cacheControl?: string;
+  /** The link must have expired by then. */
+  notAfter?: Date;
 }): Promise<string> {
   const client = getClient();
   const { bucket } = getR2Config();
-  const expiresIn = await clampProjectTtl(
+  const ttl = await clampProjectTtl(
     params.key,
     params.expiresIn ?? SIGNED_URL_TTL_SECONDS,
   );
+  // Read after the await above, and signed with, so the two cannot drift apart.
+  const signingDate = new Date();
+  const expiresIn = params.notAfter
+    ? Math.min(ttl, Math.floor((params.notAfter.getTime() - signingDate.getTime()) / 1000))
+    : ttl;
+  if (expiresIn < 1) throw new Error("A signed link would outlive its deadline");
 
   return getSignedUrl(
     client,
@@ -543,7 +551,7 @@ export async function presignDownloadUrl(params: {
         ),
       }),
     }),
-    { expiresIn },
+    { expiresIn, signingDate },
   );
 }
 
