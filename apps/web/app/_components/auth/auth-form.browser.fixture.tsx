@@ -117,7 +117,7 @@ describe("custom authentication forms", () => {
   test("email registration and verification activate only a verified session", async () => {
     await render("sign-up");
     await enter("auth-email", "new@example.test"); await enter("auth-password", "test-password"); await submit();
-    expect(signup.create).toHaveBeenCalledWith({ emailAddress: "new@example.test", password: "test-password" });
+    expect(signup.create).toHaveBeenCalledWith({ emailAddress: "new@example.test", password: "test-password", unsafeMetadata: { productUpdates: false } });
     expect(activate).not.toHaveBeenCalled();
     expect(browser.document.querySelector('label[for="auth-code"]')).not.toBeNull();
     await enter("auth-code", "424242"); await submit();
@@ -159,7 +159,7 @@ describe("custom authentication forms", () => {
   });
   test.each(["sign-in", "sign-up"] as const)("%s OAuth preserves callback and completion destinations", async (mode) => {
     await render(mode); await click("Continue with Apple");
-    expect((mode === "sign-in" ? signin : signup).authenticateWithRedirect).toHaveBeenCalledWith({ strategy: "oauth_apple", redirectUrl: "/sso-callback?redirect_url=%2Fprojects%2Fabc%3Fclip%3D123", redirectUrlComplete: "/auth/continue?redirect_url=%2Fprojects%2Fabc%3Fclip%3D123" });
+    expect((mode === "sign-in" ? signin : signup).authenticateWithRedirect).toHaveBeenCalledWith({ ...(mode === "sign-up" ? { unsafeMetadata: { productUpdates: false } } : {}), strategy: "oauth_apple", redirectUrl: "/sso-callback?redirect_url=%2Fprojects%2Fabc%3Fclip%3D123", redirectUrlComplete: "/auth/continue?redirect_url=%2Fprojects%2Fabc%3Fclip%3D123" });
   });
 
   test("passkey sign-in activates the session and provisions before dashboard entry", async () => {
@@ -240,7 +240,7 @@ describe("custom authentication forms", () => {
     await enter("auth-email", "correct@example.test");
     if (mode !== "forgot-password") await enter("auth-password", "test-password");
     await submit();
-    if (mode === "sign-up" || mode === "continue") expect(signup.create).toHaveBeenCalledWith({ emailAddress: "correct@example.test", password: "test-password" });
+    if (mode === "sign-up" || mode === "continue") expect(signup.create).toHaveBeenCalledWith({ emailAddress: "correct@example.test", password: "test-password", unsafeMetadata: { productUpdates: false } });
     else if (mode === "forgot-password") expect(signin.create).toHaveBeenCalledWith({ strategy: "reset_password_email_code", identifier: "correct@example.test" });
     else expect(signin.create).toHaveBeenCalledWith({ identifier: "correct@example.test", password: "test-password" });
   });
