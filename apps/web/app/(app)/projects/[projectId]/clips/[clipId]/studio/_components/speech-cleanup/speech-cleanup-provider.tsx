@@ -25,6 +25,7 @@ import {
   aiNeedsAnalysis,
   analysisFreshness,
   appliedCategoryRows,
+  appliedStands,
   categoryRows,
   cleanupReviewReducer,
   cleanupSubjectKey,
@@ -45,6 +46,7 @@ import {
   type CleanupReviewState,
   type CleanupSummary,
   type CostChip,
+  type AppliedCleanup,
 } from "./speech-cleanup-review";
 import { AuditionPlayer, IDLE_AUDITION, auditionRange, auditionSegments, type AuditionSnapshot } from "./speech-cleanup-audition";
 
@@ -66,6 +68,8 @@ export interface SpeechCleanupReview {
   readonly categories: readonly CategoryRow[];
   /** Cuts an AI analysis of this clip already made (at generation or an earlier Apply), by category. */
   readonly applied: readonly { readonly category: SpeechCleanupCategory; readonly count: number }[];
+  /** The last Apply, while the clip still holds its cuts: undoing it clears this. */
+  readonly justApplied: AppliedCleanup | null;
   /** AI suggestions that do not match this clip's source words, so they are not offered. */
   readonly unmatched: number;
   /** AI bad takes not offered because the take that replaces them is already cut. */
@@ -204,6 +208,7 @@ export function SpeechCleanupProvider({ children }: { children: ReactNode }) {
     const items = [...(seed?.analysis?.items ?? []), ...(state.analysis?.items ?? [])];
     return appliedCategoryRows(items, proposal.context);
   }, [proposal, seed, state.analysis]);
+  const justApplied = state.applied && appliedStands(state.applied, deletedRanges) ? state.applied : null;
   const unmatched = proposal ? proposal.droppedAiItems.filter((item) => item.reason !== "missing_retake").length : 0;
   const retakesGone = proposal ? proposal.droppedAiItems.length - unmatched : 0;
   const partlyUnmeasured = seed !== null && pauseRanges !== null && !covered;
@@ -327,7 +332,7 @@ export function SpeechCleanupProvider({ children }: { children: ReactNode }) {
     if (state.settings.mode === "ai" && freshness === "stale") return;
     stopListening();
     if (!applyDetectedCuts([...summary.cuts])) return;
-    dispatch({ type: "applied", cuts: summary.cuts.length, removedSec: summary.removedSec });
+    dispatch({ type: "applied", cuts: summary.cuts, removedSec: summary.removedSec });
     toaster.create({ type: "success", title: `Cleaned up: ${summaryLine(summary)}`, description: "Undo restores it in one step." });
   }, [readOnly, summary, state.settings.mode, freshness, stopListening, applyDetectedCuts]);
 
@@ -364,6 +369,7 @@ export function SpeechCleanupProvider({ children }: { children: ReactNode }) {
       summary,
       categories,
       applied,
+      justApplied,
       unmatched,
       retakesGone,
       partlyUnmeasured,
@@ -384,7 +390,7 @@ export function SpeechCleanupProvider({ children }: { children: ReactNode }) {
       preview,
       stopListening,
     }),
-    [state, open, proposal, removed, skipped, summary, categories, applied, unmatched, retakesGone, partlyUnmeasured, current, freshness, cost, readOnly, busy, audition, activeVideoUrl, analyze, apply, decide, decideCategory, focus, step, listen, preview, stopListening],
+    [state, open, proposal, removed, skipped, summary, categories, applied, justApplied, unmatched, retakesGone, partlyUnmeasured, current, freshness, cost, readOnly, busy, audition, activeVideoUrl, analyze, apply, decide, decideCategory, focus, step, listen, preview, stopListening],
   );
   return <ReviewContext.Provider value={value}>{children}</ReviewContext.Provider>;
 }

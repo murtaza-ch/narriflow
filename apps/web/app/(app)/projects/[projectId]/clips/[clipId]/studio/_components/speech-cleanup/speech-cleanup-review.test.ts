@@ -13,6 +13,8 @@ import {
   analysisCredits,
   analysisFreshness,
   appliedCategoryRows,
+  appliedStands,
+  categoryChoice,
   coversWindow,
   pollWhileInProgress,
   categoryRows,
@@ -146,11 +148,30 @@ describe("selection", () => {
     const hesitation = proposal.items.find((item) => item.category === "hesitation")!;
     state = run([{ type: "decide", items: [{ id: hesitation.id, category: "hesitation", defaultRemove: true }], remove: false }], state);
     const summary = cleanupSummary(proposal, removedItemIds(proposal, state.decisions));
-    state = run([{ type: "applied", cuts: summary.cuts.length, removedSec: summary.removedSec }], state);
+    state = run([{ type: "applied", cuts: summary.cuts, removedSec: summary.removedSec }], state);
     const after = proposalOf(state, { ...EVIDENCE, existingDeleted: [...summary.cuts] });
     expect(after.items.map((item) => item.category)).toEqual(["hesitation", "like"]);
     expect(cleanupSummary(after, removedItemIds(after, state.decisions)).cuts).toEqual([]);
-    expect(state.applied).toEqual({ cuts: summary.cuts.length, removedSec: summary.removedSec });
+    expect(state.applied).toEqual({ cuts: summary.cuts, removedSec: summary.removedSec });
+  });
+
+  // The panel said "Applied −0.6 s" over a clip whose cuts had been undone, so "Like" still played.
+  test("an Apply stands only while the clip holds its cuts: Undo clears it, a neighbouring cut does not", () => {
+    const applied = { cuts: [{ startSec: 8.17, endSec: 8.55 }, { startSec: 75.4, endSec: 75.7 }], removedSec: 0.68 };
+    expect(appliedStands(applied, [...applied.cuts])).toBe(true);
+    expect(appliedStands(applied, [{ startSec: 7, endSec: 9 }, applied.cuts[1]!])).toBe(true);
+    expect(appliedStands(applied, [applied.cuts[0]!])).toBe(false);
+    expect(appliedStands(applied, [])).toBe(false);
+  });
+
+  test("a type's box shows all, some or none of its items, and setting it again resets the ones chosen by hand", () => {
+    expect(categoryChoice({ total: 2, removed: 2 })).toBe(true);
+    expect(categoryChoice({ total: 2, removed: 1 })).toBe("mixed");
+    expect(categoryChoice({ total: 2, removed: 0 })).toBe(false);
+    const state = run([{ type: "decide", items: [{ id: "like:1", category: "like", defaultRemove: false }], remove: true }]);
+    expect(Object.keys(state.decisions)).toEqual(["like:1"]);
+    // "Like" is already off as a setting; unticking it still drops the item picked by hand.
+    expect(run([{ type: "rule-category", category: "like", on: false }], state).decisions).toEqual({});
   });
 
   test("a settings change drops the choices it overrides, not the others", () => {

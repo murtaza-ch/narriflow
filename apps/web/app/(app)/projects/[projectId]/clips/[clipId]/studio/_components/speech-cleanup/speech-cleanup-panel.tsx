@@ -1,14 +1,13 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Box, Flex, Kbd, Slider, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
-import { AlertTriangle, AudioLines, Check, ChevronLeft, ChevronRight, Headphones, Info, Play, Sparkles, Square } from "lucide-react";
+import { Box, Flex, Slider, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
+import { AlertTriangle, AudioLines, Check, ChevronLeft, ChevronRight, Info, Minus, Play, Sparkles, Square } from "lucide-react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import {
   SPEECH_CLEANUP_MAX_PAUSE_SEC,
   SPEECH_CLEANUP_MIN_PAUSE_SEC,
   cleanupWordsText,
-  type RuleFillerCategory,
   type SpeechCleanupCategory,
   type SpeechCleanupProposalItem,
 } from "@narriflow/validators";
@@ -29,11 +28,13 @@ import {
   CATEGORY_STYLES,
   FALLBACK_COPY,
   aiNeedsAnalysis,
+  categoryChoice,
   emptyCleanupCopy,
   pauseChipLabel,
   ruleCategoryOptions,
   summaryLine,
   type AnalyzeFailure,
+  type AppliedCleanup,
   type CostChip,
 } from "./speech-cleanup-review";
 
@@ -65,7 +66,7 @@ function PanelBody({ review }: { review: SpeechCleanupReview }) {
         />
         <Notices review={review} />
         {mode === "ai" ? <AiSettings review={review} /> : <RuleSettings review={review} />}
-        {state.applied ? <AppliedNote applied={state.applied} /> : null}
+        {review.justApplied ? <AppliedNote applied={review.justApplied} /> : null}
         <AlreadyCut review={review} />
         {reviewing ? <ReviewSection review={review} /> : <EmptyReview review={review} />}
         <Announcer review={review} />
@@ -100,38 +101,45 @@ function usePausesMeasured(): boolean {
   return useStudio("speechCleanupSeed").speechCleanupSeed?.pauseRanges != null;
 }
 
-const UNMEASURED_HINT = "Pause removal needs this video's audio measured. Import the video again to turn it on.";
 /** The clip was trimmed past the audio measured when it was opened (`SpeechCleanupReview.partlyUnmeasured`). */
 const PARTLY_UNMEASURED_HINT = "The footage added by your trim isn't measured yet, so no pauses are cut there. Reopen the clip to measure it.";
 
-function pauseHint(measured: boolean, review: SpeechCleanupReview): string | undefined {
-  if (!measured) return UNMEASURED_HINT;
-  return review.partlyUnmeasured ? PARTLY_UNMEASURED_HINT : undefined;
+/** A video imported before pauses were measured: the setting has nothing to work on, so it is one quiet line. */
+function PausesUnavailable() {
+  return (
+    <Flex align="center" justify="space-between" gap="3" minH="20px">
+      <Text fontSize="13px" fontWeight="500" color="studio.fgSubtle">
+        Pauses
+      </Text>
+      <Text fontSize="12px" color="studio.fgSubtle" textAlign="end">
+        Import this video again to use
+      </Text>
+    </Flex>
+  );
 }
 
 function AiSettings({ review }: { review: SpeechCleanupReview }) {
   const { state, dispatch } = review;
   const { ai } = state.settings;
   const measured = usePausesMeasured();
+  // The hints explain what to choose before paying; once analyzed, the results need the room.
+  const explain = review.freshness !== "fresh";
   return (
-    <Stack gap="4">
-      <Field label="Pauses" hint={pauseHint(measured, review)}>
-        <PanelSegmented
-          ariaLabel="Pauses"
-          size="sm"
-          value={measured ? ai.pauses : "off"}
-          onChange={(pauses) => dispatch({ type: "ai", patch: { pauses } })}
-          items={PAUSE_LEVELS.map((level) => ({ ...level, disabled: !measured && level.value !== "off" }))}
-        />
-      </Field>
-      <Field label="Filler words" hint={FILLER_HINT[ai.fillers]}>
+    <Stack gap="5">
+      {measured ? (
+        <Field label="Pauses" hint={review.partlyUnmeasured ? PARTLY_UNMEASURED_HINT : undefined}>
+          <PanelSegmented ariaLabel="Pauses" size="sm" value={ai.pauses} onChange={(pauses) => dispatch({ type: "ai", patch: { pauses } })} items={PAUSE_LEVELS} />
+        </Field>
+      ) : null}
+      <Field label="Filler words" hint={explain ? FILLER_HINT[ai.fillers] : undefined}>
         <PanelSegmented ariaLabel="Filler words" size="sm" value={ai.fillers} onChange={(fillers) => dispatch({ type: "ai", patch: { fillers } })} items={FILLER_LEVELS} />
       </Field>
       <Field
         label="Bad takes"
         aside={<PanelSwitch label="Remove bad takes" checked={ai.badTakes} onChange={(badTakes) => dispatch({ type: "ai", patch: { badTakes } })} />}
-        hint={BAD_TAKES_HINT}
+        hint={explain ? BAD_TAKES_HINT : undefined}
       />
+      {measured ? null : <PausesUnavailable />}
       {aiNeedsAnalysis(ai) ? <AnalyzeBar review={review} /> : null}
     </Stack>
   );
@@ -141,19 +149,20 @@ function RuleSettings({ review }: { review: SpeechCleanupReview }) {
   const { state, dispatch, proposal } = review;
   const { rule } = state.settings;
   const measured = usePausesMeasured();
-  const pausesOn = measured && rule.pauses !== "off";
+  const pausesOn = rule.pauses !== "off";
   const seconds = rulePauseSeconds(rule.pauses);
   const counts = new Map<SpeechCleanupCategory, number>();
   for (const item of proposal?.items ?? []) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
   const pauseCount = counts.get("pause") ?? 0;
+  const chosen = new Map(review.categories.map((row) => [row.category, categoryChoice(row)]));
   return (
-    <Stack gap="4">
-      <Field
-        label="Pauses"
-        aside={measured ? <PanelSwitch label="Remove pauses" checked={pausesOn} onChange={(on) => dispatch({ type: "rule-pauses", pauses: on ? rulePausesAt(seconds) : "off" })} /> : null}
-        hint={pauseHint(measured, review)}
-      >
-        {measured ? (
+    <Stack gap="5">
+      {measured ? (
+        <Field
+          label="Pauses"
+          aside={<PanelSwitch label="Remove pauses" checked={pausesOn} onChange={(on) => dispatch({ type: "rule-pauses", pauses: on ? rulePausesAt(seconds) : "off" })} />}
+          hint={review.partlyUnmeasured ? PARTLY_UNMEASURED_HINT : undefined}
+        >
           <Stack gap="2" opacity={pausesOn ? 1 : 0.5} transition="opacity 120ms ease">
             <Flex justify="space-between" align="baseline">
               <Text fontSize="12.5px" color="studio.fgMuted">
@@ -186,22 +195,24 @@ function RuleSettings({ review }: { review: SpeechCleanupReview }) {
               {pausesOn ? (pauseCount === 0 ? "No pauses that long" : `${pauseCount} ${pauseCount === 1 ? "pause" : "pauses"} found`) : "Pauses stay"}
             </Text>
           </Stack>
-        ) : null}
-      </Field>
+        </Field>
+      ) : null}
       <Field label="Filler words">
-        <Stack gap="0.5" role="group" aria-label="Filler words to remove">
+        <Stack gap="0" role="group" aria-label="Filler words to remove">
           {ruleCategoryOptions(counts).map((category) => (
             <CategoryCheck
               key={category}
               category={category}
               hint={RULE_FILLER_OPTIONS.find((option) => option.value === category)?.hint}
               count={counts.get(category) ?? 0}
-              checked={rule.fillers.includes(category)}
+              // The box shows what happens to the items, so it never disagrees with a choice made on one of them.
+              checked={chosen.get(category) ?? rule.fillers.includes(category)}
               onChange={(on) => dispatch({ type: "rule-category", category, on })}
             />
           ))}
         </Stack>
       </Field>
+      {measured ? null : <PausesUnavailable />}
     </Stack>
   );
 }
@@ -210,14 +221,30 @@ function CategoryDot({ category, size = "8px" }: { category: SpeechCleanupCatego
   return <Box boxSize={size} flexShrink={0} borderRadius="full" bg={CATEGORY_STYLES[category].color} aria-hidden />;
 }
 
-function CategoryCheck({ category, hint, count, checked, onChange }: { category: RuleFillerCategory; hint?: string; count: number; checked: boolean; onChange: (on: boolean) => void }) {
+/** One type: whether its items go, and how many were found. A part-chosen type shows a dash; a click removes the rest. */
+function CategoryCheck({
+  category,
+  hint,
+  count,
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  category: SpeechCleanupCategory;
+  hint?: string;
+  count: number;
+  checked: boolean | "mixed";
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
   const label = CATEGORY_STYLES[category].label;
   return (
     <Flex
       as="button"
       role="checkbox"
       aria-checked={checked}
-      aria-label={`${label}, ${count} found`}
+      aria-label={`Remove ${label.toLowerCase()}, ${count} found`}
+      aria-disabled={disabled}
       align="center"
       gap="2.5"
       h="36px"
@@ -227,11 +254,12 @@ function CategoryCheck({ category, hint, count, checked, onChange }: { category:
       bg="transparent"
       border="none"
       textAlign="start"
-      cursor="pointer"
+      cursor={disabled ? "not-allowed" : "pointer"}
+      opacity={disabled ? 0.45 : 1}
       transition="background 120ms ease"
-      _hover={{ bg: "studio.subtle" }}
+      _hover={disabled ? undefined : { bg: "studio.subtle" }}
       _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "-2px" }}
-      onClick={() => onChange(!checked)}
+      onClick={disabled ? undefined : () => onChange(checked !== true)}
     >
       <Flex
         boxSize="16px"
@@ -242,13 +270,12 @@ function CategoryCheck({ category, hint, count, checked, onChange }: { category:
         bg={checked ? "studio.accent" : "transparent"}
         borderWidth="1.5px"
         borderColor={checked ? "studio.accent" : "studio.borderControl"}
-        color="white"
+        color="studio.canvas"
         transition="background 120ms ease, border-color 120ms ease"
         aria-hidden
       >
-        {checked ? <Check size={11} strokeWidth={3} /> : null}
+        {checked === "mixed" ? <Minus size={11} strokeWidth={3} /> : checked ? <Check size={11} strokeWidth={3} /> : null}
       </Flex>
-      <CategoryDot category={category} />
       <Text fontSize="13px" color="studio.fg" flexShrink={0}>
         {label}
       </Text>
@@ -308,15 +335,17 @@ function AnalyzeBar({ review }: { review: SpeechCleanupReview }) {
   if (freshness === "fresh") {
     const analysis = review.state.analysis!;
     return (
-      <Flex align="center" gap="2" px="3" py="2.5" bg="studio.subtle" borderRadius="10px" role="status">
-        <Flex boxSize="18px" align="center" justify="center" borderRadius="full" bg="studio.raised" color="studio.fg" flexShrink={0} aria-hidden>
-          <Check size={11} strokeWidth={3} />
-        </Flex>
-        <Text fontSize="12.5px" color="studio.fgMuted" flex="1" truncate>
-          {analysis.status === "nothing" ? "Analyzed: no fillers or bad takes" : "Analyzed · change levels for free"}
+      <Flex align="center" gap="2" minH="20px" color="studio.fgMuted" fontSize="12px" role="status">
+        <Check size={13} strokeWidth={2.5} aria-hidden />
+        <Text flex="1" truncate>
+          {analysis.status === "nothing" ? "Analyzed: no fillers or bad takes" : "Analyzed. Changing levels is free."}
         </Text>
         {/* Only the analysis that charged shows its cost; a replay or a fallback cost nothing and the line says enough. */}
-        {!analysis.cached && analysis.credits > 0 ? <CostPill cost={{ kind: "credits", credits: analysis.credits }} /> : null}
+        {!analysis.cached && analysis.credits > 0 ? (
+          <Text flexShrink={0} fontVariantNumeric="tabular-nums">
+            {analysis.credits} {analysis.credits === 1 ? "credit" : "credits"} used
+          </Text>
+        ) : null}
       </Flex>
     );
   }
@@ -352,7 +381,7 @@ function AnalyzeBar({ review }: { review: SpeechCleanupReview }) {
         {busy ? null : <CostPill cost={cost} />}
       </Flex>
       <Text fontSize="12px" color="studio.fgSubtle" lineHeight="1.5">
-        AI cleanup costs 1 credit per started clip-minute for each analysis. Failed analyses are free; changing levels afterwards is free. Nothing changes until you Apply.
+        1 credit per started clip-minute. Changing levels afterwards is free, and nothing is cut until you apply.
       </Text>
     </Stack>
   );
@@ -487,20 +516,25 @@ function Notices({ review }: { review: SpeechCleanupReview }) {
   return notices.length > 0 ? <Stack gap="2">{notices}</Stack> : null;
 }
 
-function AppliedNote({ applied }: { applied: { cuts: number; removedSec: number } }) {
+/** The last Apply, while the clip still holds it. */
+function AppliedNote({ applied }: { applied: AppliedCleanup }) {
   return (
-    <Flex gap="2.5" px="3" py="2.5" bg="studio.subtle" borderRadius="10px" align="center" role="status">
-      <Flex boxSize="20px" align="center" justify="center" borderRadius="full" bg="studio.accent" color="white" flexShrink={0} aria-hidden>
-        <Check size={12} strokeWidth={3} />
-      </Flex>
-      <Text fontSize="12.5px" color="studio.fgMuted" lineHeight="1.5">
-        <Text as="span" color="studio.fg" fontWeight="500">
-          Applied −{applied.removedSec.toFixed(1)} s
-        </Text>{" "}
-        in {applied.cuts} {applied.cuts === 1 ? "cut" : "cuts"}. Undo restores it in one step.
+    <Flex gap="2.5" px="3" h="44px" bg="studio.subtle" borderRadius="10px" align="center" role="status">
+      <Box color="studio.accentFg" flexShrink={0} aria-hidden>
+        <Check size={15} strokeWidth={2.5} />
+      </Box>
+      <Text fontSize="13px" color="studio.fg" fontVariantNumeric="tabular-nums" truncate>
+        {cutsLabel(applied.cuts.length)} applied
+      </Text>
+      <Text ms="auto" fontSize="12px" color="studio.fgMuted" fontVariantNumeric="tabular-nums" flexShrink={0}>
+        {applied.removedSec.toFixed(1)} s shorter
       </Text>
     </Flex>
   );
+}
+
+function cutsLabel(count: number): string {
+  return `${count} ${count === 1 ? "cut" : "cuts"}`;
 }
 
 /** What an AI analysis of this clip already cut (at generation or an earlier Apply), apart from the
@@ -542,7 +576,7 @@ function EmptyReview({ review }: { review: SpeechCleanupReview }) {
   if (!proposal || proposal.status === "off") return null;
   // Before an analysis the AI has nothing to show yet; the Analyze bar says what to do.
   if (state.settings.mode === "ai" && aiNeedsAnalysis(state.settings.ai) && freshness !== "fresh") return null;
-  if (state.applied) return null;
+  if (review.justApplied) return null;
   const copy = emptyCleanupCopy(state.settings, freshness === "fresh" ? state.analysis!.items : null);
   return (
     <PanelEmpty icon={<AudioLines size={18} />} title={copy.title}>
@@ -561,76 +595,68 @@ function formatClipTime(sec: number): string {
 
 function ReviewSection({ review }: { review: SpeechCleanupReview }) {
   return (
-    <Stack gap="4">
-      <SummaryCard review={review} />
+    <Stack gap="5">
+      {/* Rule-based lists its types in the settings above; an analysis' types are only known here. */}
+      {review.state.settings.mode === "ai" ? <CategoryList review={review} /> : null}
       <ItemCard review={review} />
-      <CategoryList review={review} />
-      <KeyHints />
+      <ReviewNotes review={review} />
     </Stack>
   );
 }
 
-function SummaryCard({ review }: { review: SpeechCleanupReview }) {
-  const { summary, audition, canListen } = review;
-  if (!summary) return null;
-  const previewing = audition.id === "preview" && audition.status !== "idle";
+function ReviewNotes({ review }: { review: SpeechCleanupReview }) {
+  const { summary } = review;
+  if (!summary || (summary.skippedItemIds.length === 0 && !summary.truncated)) return null;
+  const skipped = summary.skippedItemIds.length;
   return (
-    <Box position="relative" px="4" py="3.5" bg="studio.subtle" borderRadius="12px" overflow="hidden">
-      <Flex align="center" justify="space-between" gap="3">
-        <Box minW="0">
-          <Text fontSize="22px" fontWeight="600" color="studio.fg" lineHeight="1.2" letterSpacing="-0.01em" fontVariantNumeric="tabular-nums">
-            −{summary.removedSec.toFixed(1)} s
-          </Text>
-          <Text mt="0.5" fontSize="12.5px" color="studio.fgMuted" fontVariantNumeric="tabular-nums">
-            −{Math.round(summary.percent)}% · {summary.cuts.length} {summary.cuts.length === 1 ? "cut" : "cuts"} · {summary.removedItems} of {summary.totalItems} removed
-          </Text>
-        </Box>
-        <Flex
-          as="button"
-          align="center"
-          gap="1.5"
-          h="32px"
-          px="3"
-          flexShrink={0}
-          borderRadius="8px"
-          border="none"
-          bg={previewing ? "studio.accentSubtle" : "studio.raised"}
-          color={previewing ? "studio.accentFg" : "studio.fg"}
-          fontSize="12.5px"
-          fontWeight="500"
-          cursor={canListen ? "pointer" : "not-allowed"}
-          opacity={canListen ? 1 : 0.45}
-          aria-disabled={!canListen}
-          aria-pressed={previewing}
-          title={canListen ? "Play the clip with these cuts, without applying them" : "The video is still loading"}
-          transition="background 120ms ease, color 120ms ease"
-          _hover={canListen ? { bg: previewing ? "studio.accentSubtle" : "studio.borderStrong" } : undefined}
-          _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
-          onClick={canListen ? review.preview : undefined}
-        >
-          {previewing ? <Square size={11} fill="currentColor" aria-hidden /> : <Play size={12} fill="currentColor" aria-hidden />}
-          {previewing ? "Stop" : "Preview"}
-        </Flex>
-      </Flex>
-      {summary.skippedItemIds.length > 0 ? (
-        <Text mt="2" fontSize="12px" color="studio.fgSubtle" lineHeight="1.5">
-          {summary.skippedItemIds.length === 1 ? "1 item is kept" : `${summary.skippedItemIds.length} items are kept`}: the words{" "}
-          {summary.skippedItemIds.length === 1 ? "it repeats are" : "they repeat are"} removed too.
+    <Stack gap="2" fontSize="12px" color="studio.fgSubtle" lineHeight="1.5">
+      {skipped > 0 ? (
+        <Text>
+          {skipped === 1 ? "1 item is kept" : `${skipped} items are kept`}: the words {skipped === 1 ? "it repeats are" : "they repeat are"} removed too.
         </Text>
       ) : null}
-      {summary.truncated ? (
-        <Text mt="2" fontSize="12px" color="studio.fgSubtle" lineHeight="1.5">
-          A clip holds up to 500 cuts, so the shortest pauses stay.
-        </Text>
-      ) : null}
-      {previewing ? <ProgressLine progress={audition.progress} /> : null}
-    </Box>
+      {summary.truncated ? <Text>A clip holds up to 500 cuts, so the shortest pauses stay.</Text> : null}
+    </Stack>
+  );
+}
+
+function PreviewButton({ review }: { review: SpeechCleanupReview }) {
+  const { audition, canListen, summary } = review;
+  const previewing = audition.id === "preview" && audition.status !== "idle";
+  const disabled = !canListen || !summary || summary.cuts.length === 0;
+  return (
+    <Flex
+      as="button"
+      align="center"
+      gap="1.5"
+      h="30px"
+      px="2.5"
+      me="-2.5"
+      borderRadius="8px"
+      border="none"
+      bg="transparent"
+      color={previewing ? "studio.accentFg" : "studio.fg"}
+      fontSize="13px"
+      fontWeight="500"
+      cursor={disabled ? "not-allowed" : "pointer"}
+      opacity={disabled ? 0.45 : 1}
+      aria-disabled={disabled}
+      aria-pressed={previewing}
+      title={canListen ? "Play the clip with these cuts, without applying them" : "The video is still loading"}
+      transition="background 120ms ease, color 120ms ease"
+      _hover={disabled ? undefined : { bg: "studio.subtle" }}
+      _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
+      onClick={disabled ? undefined : review.preview}
+    >
+      {previewing ? <Square size={11} fill="currentColor" aria-hidden /> : <Play size={12} fill="currentColor" aria-hidden />}
+      {previewing ? "Stop" : "Preview"}
+    </Flex>
   );
 }
 
 function ProgressLine({ progress }: { progress: number }) {
   return (
-    <Box position="absolute" insetInline="0" bottom="0" h="2px" bg="studio.raised" aria-hidden>
+    <Box position="absolute" insetInline="0" top="-1px" h="2px" bg="studio.raised" aria-hidden>
       <Box h="full" bg="studio.accent" style={{ width: `${Math.round(progress * 100)}%` }} transition="width 120ms linear" />
     </Box>
   );
@@ -663,19 +689,17 @@ function ItemCard({ review }: { review: SpeechCleanupReview }) {
   const listening = audition.id === item.id && audition.status !== "idle" ? audition.variant : null;
   const offset = proposal.context.input.window.startSec;
   return (
-    <Stack gap="3" px="4" py="3.5" bg="studio.subtle" borderRadius="12px" aria-label={`Item ${index + 1} of ${proposal.items.length}`} role="group">
+    <Stack gap="3" p="3.5" bg="studio.subtle" borderRadius="12px" aria-label={`Item ${index + 1} of ${proposal.items.length}`} role="group">
       <Flex align="center" gap="2">
-        <Flex align="center" gap="1.5" h="22px" px="2" borderRadius="full" bg={`${style.color}/15`} flexShrink={0}>
-          <CategoryDot category={item.category} size="6px" />
-          <Text fontSize="11.5px" fontWeight="600" color={style.color}>
-            {style.label}
-          </Text>
-        </Flex>
-        <Text fontSize="12px" color="studio.fgSubtle" fontVariantNumeric="tabular-nums">
+        <CategoryDot category={item.category} />
+        <Text fontSize="13px" fontWeight="500" color="studio.fg" truncate>
+          {style.label}
+        </Text>
+        <Text fontSize="12px" color="studio.fgSubtle" flexShrink={0} fontVariantNumeric="tabular-nums">
           {formatClipTime(item.startSec - offset)}
         </Text>
-        <Flex ms="auto" align="center" gap="1">
-          <Text fontSize="12px" color="studio.fgMuted" fontVariantNumeric="tabular-nums" me="1">
+        <Flex ms="auto" me="-1" align="center" flexShrink={0}>
+          <Text fontSize="12px" color="studio.fgMuted" fontVariantNumeric="tabular-nums" me="1.5">
             {index + 1} of {proposal.items.length}
           </Text>
           <IconButton label="Previous (K)" onClick={() => review.step(-1)}>
@@ -714,15 +738,11 @@ function ItemCard({ review }: { review: SpeechCleanupReview }) {
         </Text>
       ) : null}
 
-      <Flex align="center" gap="2" wrap="wrap">
-        <ListenButton
-          active={listening === "after"}
-          disabled={!canListen}
-          label={isRemoved ? "Listen with this cut" : "Listen"}
-          onClick={() => review.listen(item, "after")}
-        />
-        <ListenButton active={listening === "before"} disabled={!canListen} label="Original" quiet onClick={() => review.listen(item, "before")} />
-        <Box ms="auto" w="148px">
+      <Flex align="center" gap="1">
+        <ListenButton active={listening === "after"} disabled={!canListen} label={isRemoved ? "With cut" : "Listen"} onClick={() => review.listen(item, "after")} />
+        {/* A kept item sounds the same both ways. */}
+        {isRemoved ? <ListenButton active={listening === "before"} disabled={!canListen} label="Original" onClick={() => review.listen(item, "before")} /> : null}
+        <Box ms="auto" w="128px" flexShrink={0} css={{ "& > [role=group]": { bg: "studio.canvas" } }}>
           <PanelSegmented
             ariaLabel={`${style.label}: keep or remove`}
             size="sm"
@@ -800,31 +820,33 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   );
 }
 
-function ListenButton({ active, disabled, label, quiet = false, onClick }: { active: boolean; disabled: boolean; label: string; quiet?: boolean; onClick: () => void }) {
+function ListenButton({ active, disabled, label, onClick }: { active: boolean; disabled: boolean; label: string; onClick: () => void }) {
   return (
     <Flex
       as="button"
       align="center"
       gap="1.5"
       h="28px"
-      px="2.5"
+      px="2"
+      _first={{ ms: "-2" }}
       borderRadius="8px"
       border="none"
-      bg={active ? "studio.accentSubtle" : quiet ? "transparent" : "studio.raised"}
-      color={active ? "studio.accentFg" : quiet ? "studio.fgMuted" : "studio.fg"}
+      bg={active ? "studio.accentSubtle" : "transparent"}
+      color={active ? "studio.accentFg" : "studio.fgMuted"}
       fontSize="12px"
       fontWeight="500"
+      whiteSpace="nowrap"
       cursor={disabled ? "not-allowed" : "pointer"}
       opacity={disabled ? 0.45 : 1}
       aria-disabled={disabled}
       aria-pressed={active}
       transition="background 120ms ease, color 120ms ease"
-      _hover={disabled || active ? undefined : { bg: "studio.borderStrong", color: "studio.fg" }}
+      _hover={disabled || active ? undefined : { bg: "studio.raised", color: "studio.fg" }}
       _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
       onClick={disabled ? undefined : onClick}
     >
-      {active ? <Square size={10} fill="currentColor" aria-hidden /> : quiet ? null : <Headphones size={13} aria-hidden />}
-      {active ? "Stop" : label}
+      {active ? <Square size={10} fill="currentColor" aria-hidden /> : <Play size={11} fill="currentColor" aria-hidden />}
+      {label}
     </Flex>
   );
 }
@@ -833,74 +855,20 @@ function CategoryList({ review }: { review: SpeechCleanupReview }) {
   const { categories, readOnly } = review;
   if (categories.length === 0) return null;
   return (
-    <Stack gap="1">
-      <Text fontSize="13px" fontWeight="500" color="studio.fgMuted" mb="1">
-        By type
-      </Text>
-      {categories.map((row) => {
-        const style = CATEGORY_STYLES[row.category];
-        const allRemoved = row.removed === row.total;
-        return (
-          <Flex key={row.category} align="center" gap="2.5" h="36px">
-            <CategoryDot category={row.category} />
-            <Text fontSize="13px" color="studio.fg" truncate>
-              {style.label}
-            </Text>
-            <Text ms="auto" fontSize="12px" color="studio.fgMuted" fontVariantNumeric="tabular-nums" flexShrink={0}>
-              {row.removed} of {row.total}
-            </Text>
-            <Flex
-              as="button"
-              align="center"
-              justify="center"
-              w="84px"
-              h="26px"
-              flexShrink={0}
-              borderRadius="7px"
-              border="none"
-              bg="studio.raised"
-              color="studio.fg"
-              fontSize="12px"
-              fontWeight="500"
-              cursor={readOnly ? "not-allowed" : "pointer"}
-              opacity={readOnly ? 0.45 : 1}
-              aria-disabled={readOnly}
-              aria-label={`${allRemoved ? "Keep" : "Remove"} every ${style.label.toLowerCase()}`}
-              _hover={readOnly ? undefined : { bg: "studio.borderStrong" }}
-              _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
-              onClick={readOnly ? undefined : () => review.decideCategory(row.category, !allRemoved)}
-            >
-              {allRemoved ? "Keep all" : "Remove all"}
-            </Flex>
-          </Flex>
-        );
-      })}
-    </Stack>
-  );
-}
-
-function KeyHints() {
-  const key = (label: string) => (
-    <Kbd size="sm" bg="studio.raised" color="studio.fgMuted" borderColor="transparent" fontSize="10.5px">
-      {label}
-    </Kbd>
-  );
-  return (
-    <Flex gap="3" wrap="wrap" fontSize="11.5px" color="studio.fgSubtle" aria-hidden>
-      <Flex align="center" gap="1">
-        {key("J")}
-        {key("K")} move
-      </Flex>
-      <Flex align="center" gap="1">
-        {key("Enter")} keep
-      </Flex>
-      <Flex align="center" gap="1">
-        {key("X")} remove
-      </Flex>
-      <Flex align="center" gap="1">
-        {key("Space")} play
-      </Flex>
-    </Flex>
+    <Field label="Found in this clip">
+      <Stack gap="0" role="group" aria-label="Types to remove">
+        {categories.map((row) => (
+          <CategoryCheck
+            key={row.category}
+            category={row.category}
+            count={row.total}
+            checked={categoryChoice(row)}
+            disabled={readOnly}
+            onChange={(on) => review.decideCategory(row.category, on)}
+          />
+        ))}
+      </Stack>
+    </Field>
   );
 }
 
@@ -909,8 +877,17 @@ function ApplyFooter({ review }: { review: SpeechCleanupReview }) {
   const stale = state.settings.mode === "ai" && freshness === "stale";
   const disabled = readOnly || stale || !summary || summary.cuts.length === 0;
   const title = readOnly ? "Read-only in this tab" : stale ? "Analyze again first" : undefined;
+  const cuts = summary?.cuts.length ?? 0;
+  const previewing = review.audition.id === "preview" && review.audition.status !== "idle";
   return (
-    <Box position="sticky" bottom="0" px={PANEL_PX} pt="3" pb="4" bg="studio.canvas" borderTopWidth="1px" borderColor="studio.border">
+    <Box position="sticky" bottom="0" px={PANEL_PX} pt="2.5" pb="4" bg="studio.canvas" borderTopWidth="1px" borderColor="studio.border">
+      {previewing ? <ProgressLine progress={review.audition.progress} /> : null}
+      <Flex align="center" justify="space-between" gap="3" mb="2.5" minH="30px">
+        <Text fontSize="13px" color={cuts > 0 ? "studio.fg" : "studio.fgSubtle"} fontVariantNumeric="tabular-nums">
+          {summary && cuts > 0 ? `${summary.removedSec.toFixed(1)} s shorter` : "Nothing selected"}
+        </Text>
+        <PreviewButton review={review} />
+      </Flex>
       <Flex
         as="button"
         w="full"
@@ -933,7 +910,7 @@ function ApplyFooter({ review }: { review: SpeechCleanupReview }) {
         _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
         onClick={disabled ? undefined : review.apply}
       >
-        {summary && summary.cuts.length > 0 ? `Apply −${summary.removedSec.toFixed(1)} s` : "Nothing to apply"}
+        {cuts > 0 ? `Apply ${cutsLabel(cuts)}` : "Apply"}
       </Flex>
     </Box>
   );

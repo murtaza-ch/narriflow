@@ -108,6 +108,12 @@ export interface CleanupDecision {
   readonly category: SpeechCleanupCategory;
 }
 
+/** What an Apply cut, in source seconds. */
+export interface AppliedCleanup {
+  readonly cuts: readonly SourceRange[];
+  readonly removedSec: number;
+}
+
 export interface CleanupReviewState {
   readonly settings: CleanupSettingsDraft;
   readonly analysis: CleanupAnalysis | null;
@@ -116,8 +122,8 @@ export interface CleanupReviewState {
   readonly decisions: Readonly<Record<string, CleanupDecision>>;
   /** The item under review ("3 of 12"), or null before the first. */
   readonly cursor: string | null;
-  /** The last Apply, until the settings change. */
-  readonly applied: { readonly cuts: number; readonly removedSec: number } | null;
+  /** The last Apply, until the settings change. Shown only while the clip still holds it (`appliedStands`). */
+  readonly applied: AppliedCleanup | null;
   /** The AI gave no result, so the review shows Rule-based cleanup; nothing was charged. */
   readonly fallback: SpeechCleanupFallbackReason | null;
 }
@@ -161,7 +167,7 @@ export type CleanupReviewAction =
   /** Keep (false) or remove (true) items; `defaultRemove` is each item's starting state. */
   | { readonly type: "decide"; readonly items: readonly { readonly id: string; readonly category: SpeechCleanupCategory; readonly defaultRemove: boolean }[]; readonly remove: boolean }
   | { readonly type: "cursor"; readonly id: string | null }
-  | { readonly type: "applied"; readonly cuts: number; readonly removedSec: number };
+  | ({ readonly type: "applied" } & AppliedCleanup);
 
 const AI_FILLER_KINDS: readonly SpeechCleanupCategory[] = ["hesitation", "discourse_filler", "repeat", "false_start"];
 
@@ -196,8 +202,10 @@ export function cleanupReviewReducer(state: CleanupReviewState, action: CleanupR
       return withSettings(state, { ...state.settings, rule: { ...state.settings.rule, pauses: action.pauses } }, ["pause"]);
     case "rule-category": {
       const { fillers } = state.settings.rule;
-      if (fillers.includes(action.category) === action.on) return state;
-      const next = action.on ? [...fillers, action.category] : fillers.filter((category) => category !== action.category);
+      const same = fillers.includes(action.category) === action.on;
+      // The same setting still resets the items chosen one by one: a part-chosen type goes to all or none.
+      if (same && !Object.values(state.decisions).some((decision) => decision.category === action.category)) return state;
+      const next = same ? fillers : action.on ? [...fillers, action.category] : fillers.filter((category) => category !== action.category);
       return withSettings(state, { ...state.settings, rule: { ...state.settings.rule, fillers: next } }, [action.category]);
     }
     case "analyze-saving":
@@ -444,6 +452,19 @@ export function categoryRows(proposal: Pick<SpeechCleanupProposal, "items">, rem
     const row = rows.get(category);
     return row ? [{ category, ...row }] : [];
   });
+}
+
+/** Whether a type's items are all removed, none, or some of them (a checkbox's three states). */
+export function categoryChoice(row: Pick<CategoryRow, "total" | "removed">): boolean | "mixed" {
+  if (row.removed === 0) return false;
+  return row.removed === row.total ? true : "mixed";
+}
+
+/** Whether the clip still holds every cut the last Apply made: false once it is undone. */
+export function appliedStands(applied: AppliedCleanup, deletedRanges: readonly SourceRange[]): boolean {
+  return applied.cuts.every((cut) =>
+    deletedRanges.some((range) => range.startSec <= cut.startSec + APPLIED_BOUND_TOLERANCE_SEC && range.endSec >= cut.endSec - APPLIED_BOUND_TOLERANCE_SEC),
+  );
 }
 
 /** How far a deleted range's bounds may sit from an item's own cut and still be that cut. */
