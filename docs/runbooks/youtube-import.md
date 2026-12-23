@@ -32,17 +32,19 @@ A 2160 import asks for the best picture up to 2160p, never an upscale. If that
 file cannot be used, the same operation imports 1080p instead:
 
 - The download, the remux or the probe failed.
-- The transfer took more than 10 minutes, or the file passed 10 GiB. The time
-  limit is the size rule, because no size or length is known beforehand. Measured
-  speeds vary from 3 to 89 MB/s: at 16 MB/s a 3-hour 4K60 talk (about 8.7 GB)
-  fits, and at 3 MB/s only about 37 minutes of it does. HDR 4K60 is about 11 GB
-  an hour, so close to an hour is its limit.
-- The file is not the whole video: its sound and picture differ in length.
+- The transfer took more than 10 minutes, the remux more than 5, or the file
+  passed 10 GiB. The transfer's time limit is the size rule, because no size or
+  length is known beforehand. Measured speeds vary from 3 to 89 MB/s: at 16 MB/s a
+  3-hour 4K60 talk (about 8.7 GB) fits, and at 3 MB/s only about 37 minutes of it
+  does. HDR 4K60 is about 11 GB an hour, so close to an hour is its limit.
+- The file is not the whole video: its sound and picture end more than a second
+  apart.
 
 An unavailable link or a video over the plan's length fails at once, because 1080p
 would fail too. A failed try logs one line,
-`{"message":"youtube_sharper_source_failed","code":...}`. A retry of the import is
-always sent with 1080, so a large file cannot fail an import twice.
+`{"message":"youtube_sharper_source_failed","code":...}`. An automatic retry is
+sent with 1080, so a large file cannot fail an import twice. A retry that a person
+starts, or a first attempt that a shutdown interrupted, asks for 2160p first again.
 
 When the download service refuses the 2160p link, it is asked once more after 5
 seconds, and 1080p follows a second refusal. The second try logs

@@ -80,7 +80,8 @@ export async function prepareIngestSourceExecution(options: {
   });
 }
 
-/** A first attempt on a 4K plan may bring up to 2160p. A retry takes 1080p, so a large file cannot fail an import twice. */
+/** A first attempt on a 4K plan may bring up to 2160p. An automatic retry takes 1080p, so a large file cannot fail an
+ * import twice. A retry that a person starts is a new first attempt, and one that a shutdown cut off does not count. */
 export function youtubeShortSideLimit(tier: PricingTier, attemptCount: number): 1080 | 2160 {
   return attemptCount === 0 && hasFeature(tier, "export.4k") ? 2160 : 1080;
 }
