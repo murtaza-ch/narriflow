@@ -20,7 +20,7 @@ Slowness is a bug. Never mistake patience for progress. When a workflow drags, s
 
 - Before changing `apps/web` or `apps/api`, read that folder's `AGENTS.md`. `apps/admin/README.md` has the recipe for a dashboard page.
 - `apps/web` and `apps/admin` are browser clients of the API. They never import `@narriflow/{services,db,auth,mcp-core,email,api}`.
-- Clerk versions differ: `apps/web` uses `@clerk/nextjs` 6 (Core 2) and `apps/admin` uses `@clerk/react` 6 (Core 3, the current SDK). The `clerk` skill's version table gets the admin one wrong.
+- Clerk versions differ: `apps/web` uses `@clerk/nextjs` 6 (Core 2) and `apps/admin` uses `@clerk/react` 6 (Core 3, the current SDK).
 - Business logic lives in `packages/services`. Zod schemas live in `packages/validators`.
 - `apps/media` executors (Modal and the laptop fetch agent) hold no database credential. Every mutation goes through signed API commands.
 - Studio preview and export must match, so both draw from shared packages: `composition-plan`, `caption-scene`, `caption-emoji`, `motion-graphics`. Change the shared package, never one side.

@@ -12,6 +12,6 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 - This is a client of the API: no database, storage, billing or provider access, and no Server Actions. Route handlers serve only docs and blog content. `bun run check:web-split` enforces this.
 - Read and write data through `@narriflow/api-client/<domain>`. The browser calls the API origin directly with a Clerk Bearer token and an `X-Workspace-Id` hint; there is no cookie auth and no rewrite.
-- Clerk here is `@clerk/nextjs` v6, which the Clerk skills call "Core 2". Follow their Core 2 notes; `<Show>` and the `core-3/` files do not apply.
+- Clerk here is `@clerk/nextjs` v6, which Clerk calls "Core 2". In the `clerk-custom-ui` skill use the `core-2/` files; `<Show>` and `core-3/` do not apply.
 - Docs: pages in `content/docs/**.mdx`, navigation in `lib/docs/navigation.ts`. Write the API origin as `https://api.narriflow.example`; the build replaces it. In-app links to docs go through `lib/docs-url.ts`. The API reference renders from the generated OpenAPI document, so change the API schema, not the page.
 - Blog: posts in `content/blog/<slug>.mdx`, read only through `lib/blog/source.ts`. Follow `docs/agents/blog.md`.
