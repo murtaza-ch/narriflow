@@ -282,6 +282,26 @@ test("a progress drain that cannot be delivered never turns an accepted request 
   } finally { warn.mockRestore(); }
 });
 
+test("an upload opens while its clean-up timer cannot be registered", async () => {
+  const { collectExecutionDispatch } = await import("@narriflow/services/execution-dispatch-runtime");
+  const timer = { id: crypto.randomUUID(), kind: "operation_driver", subjectKind: "upload_session", subjectId: crypto.randomUUID() };
+  const client = { executionDispatch: { findMany: async () => [timer] } };
+  const worker = createApiWorker({
+    createScope: () => createDatabaseScope({ createClient: () => ({ client: client as unknown as NonNullable<ReturnType<typeof getPrismaClient>>, dispose: async () => {} }) }),
+    createApp: () => new Hono().post("/api/upload-sessions/open", c => { collectExecutionDispatch({} as never, timer.id); return c.json({ outcome: "ready" }); }),
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const submitted: Promise<unknown>[] = [];
+    // No scheduler is bound, so the timer's own registration fails.
+    const response = await worker.fetch(new Request("https://api.test/api/upload-sessions/open", { method: "POST" }), bindings("k"),
+      { waitUntil: (work: Promise<unknown>) => { submitted.push(work); } } as unknown as ExecutionContext);
+    expect(response.status).toBe(200);
+    expect(submitted).toHaveLength(1);
+    expect(await submitted[0]).toBeUndefined();
+  } finally { warn.mockRestore(); }
+});
+
 test("a failure before Hono answered is logged under the fixed Worker route", async () => {
   const worker = createApiWorker({ createApp: () => { throw new Error("config exploded"); } });
   const warn = spyOn(console, "warn").mockImplementation(() => {});

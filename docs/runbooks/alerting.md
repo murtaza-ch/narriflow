@@ -7,6 +7,7 @@ Alerts and the daily summary go to one Discord channel. Email is not an alert ro
 | Signal | Where it goes |
 | --- | --- |
 | Hourly alerts from code, critical and warning | Discord, through `ALERT_WEBHOOK_URL` |
+| A video upload request that ends in a server error, at once | Discord, through `ALERT_WEBHOOK_URL` |
 | Critical alerts and a missed hourly run | Healthchecks.io heartbeat, which posts to Discord |
 | API and web down | UptimeRobot, which posts to Discord |
 | New or reopened server and browser errors | PostHog error tracking, which posts to Discord |
@@ -46,6 +47,12 @@ Discord messages are capped at 2000 characters and can never ping anyone. The AP
 
 The check runs inside the hourly cron on purpose. On Neon Free a tighter schedule would keep the database awake and exhaust its compute allowance. Move it to every 5 minutes after moving to Neon Scale.
 
+### Upload request failures
+
+`upload_request_failed` does not wait for the hourly check. When an Upload Session request (`/api/upload-sessions/*`, `/api/v1/uploads*` or an MCP client's `/mcp/integrations/:workspaceId/upload-sessions/*`) answers 5xx, the API posts one message with the step, the status and the request ID (`apps/api/src/http/upload-alert.ts`). Find the cause in Workers Logs by that request ID. The upload may have been retried and finished. An upload that ends as failed is counted by `generation_failures`.
+
+A planned drain posts nothing. The API cannot see an upload that breaks between the browser and storage.
+
 ### Publishing alerts moved into code
 
 `publish_failures` and `publish_delay` replace the two PostHog insight alerts, "Publishing failures" and "Publish delay over 10 minutes". They now alert within the hour instead of up to 3 hours later. **The owner deletes those two PostHog alerts by hand.** That frees two of the five insight alerts PostHog Free allows.
@@ -83,7 +90,7 @@ To check the route end to end, open the hourly check in Healthchecks.io and send
 ## What leaves the product
 
 - **Worker errors:** the failure label, error name, code, redacted stack frames and an allowlist of context. The error's own message stays in the Worker log; the event's `requestId` finds that line.
-- **Discord:** alert summaries and the daily summary. Both hold counts, rates, durations and failure codes only. No Workspace, person, title or link reaches the channel.
+- **Discord:** alert summaries, upload request failures and the daily summary. They hold counts, rates, durations, statuses, failure codes and request IDs only. No Workspace, person, title or link reaches the channel.
 - **Browser:** the `/ingest` proxy strips cookies, so Clerk's session never reaches PostHog. URL properties lose query strings and tokens. Review, share and invite pages do not load analytics at all.
 
 ## Later: phone alerts with PagerDuty

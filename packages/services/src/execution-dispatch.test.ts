@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { Prisma } from "@prisma/client";
-import { appendCurrentExecutionDispatch, appendExecutionDispatch, appendStableExecutionDispatch, executionDispatchDelivery, executionDispatchIdentity, createExecutionDispatch, type ExecutionDispatchDatabase, type ExecutionDispatchRecord } from "./execution-dispatch";
+import { appendCurrentExecutionDispatch, appendExecutionDispatch, appendStableExecutionDispatch, executionDispatchDelivery, executionDispatchIdentity, createExecutionDispatch, ExecutionDispatchError, type ExecutionDispatchDatabase, type ExecutionDispatchRecord } from "./execution-dispatch";
 import { recoverPendingDispatchPage } from "./execution-maintenance-pages";
 
 const registration = {
@@ -96,6 +96,31 @@ describe("Execution Dispatch admission boundaries", () => {
     };
     expect(await recheck(29_000)).toEqual({ reason: "leased", afterMs: 2_000 });
     expect(await recheck(500)).toEqual({ reason: "leased", afterMs: 500 });
+  });
+
+  test("a destination's own error is logged with the dispatch and its secrets removed, while the row keeps a code", async () => {
+    const now = new Date("2026-12-23T12:00:00.000Z"), id = crypto.randomUUID();
+    const row = {
+      id, kind: "import_pipeline", subjectKind: "ingest_job", subjectId: registration.subject.id, generation: 1, deploymentEpoch: 1,
+      inputHash: "a".repeat(64), deliveryKey: "key", dueAt: now, nextDeliveryAt: now, deliveryToken: null as string | null, deliveryLeaseExpiresAt: null as Date | null,
+      deliveryAttempts: 0, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null,
+    };
+    const deliver = async (failure: Error) => {
+      const claimed = { ...row, deliveryToken: crypto.randomUUID(), deliveryAttempts: 2, deliveryLeaseExpiresAt: new Date(now.getTime() + 30_000) };
+      const answers: unknown[] = [[{ epoch: 1 }], [row], [{ now }], [claimed], [{ epoch: 1 }], [claimed], [{ now }], [{ ...claimed, nextDeliveryAt: now }]];
+      const database = { $transaction: async (work: (tx: unknown) => unknown) => work({ $queryRaw: async () => answers.shift() }) } as unknown as ExecutionDispatchDatabase;
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await createExecutionDispatch({ database, scheduler: { deliver: async () => { throw failure; } } }).deliver(id);
+        return warn.mock.calls.map(([line]) => JSON.parse(String(line))).filter(line => line.message === "dispatch_delivery_failed");
+      } finally { warn.mockRestore(); }
+    };
+    const [line, ...more] = await deliver(new Error("workflows.api.error.internal_server token=PRIVATE_1"));
+    expect(more).toEqual([]);
+    expect(line).toMatchObject({ level: "warn", dispatchId: id, kind: "import_pipeline", subjectId: registration.subject.id, deliveryAttempts: 2,
+      error: { name: "Error", message: "workflows.api.error.internal_server token=[redacted]" } });
+    // The row already keeps a typed failure's code.
+    expect(await deliver(new ExecutionDispatchError("scheduler_unavailable"))).toEqual([]);
   });
 
   test("a settle that finds its lease gone logs one line with the dispatch, never the delivery token", async () => {

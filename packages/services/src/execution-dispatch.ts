@@ -2,6 +2,7 @@ import { executionDispatchReferenceSchema, type ExecutionDispatchKind, type Exec
 import { Prisma, type PrismaClient, type ExecutionDispatch as DispatchRow } from "@prisma/client";
 import { databaseNow } from "./execution-clock";
 import { dispatchLogContext } from "./execution-log-context";
+import { describeFailure } from "./log-failure";
 
 type Tx = Prisma.TransactionClient;
 type QueryClient = Pick<Tx, "$queryRaw">;
@@ -418,6 +419,11 @@ export function createExecutionDispatch(input: {
         throw new ExecutionDispatchError("invalid_confirmation");
       }
     } catch (error) {
+      // The row keeps only a stable code, so the provider's own error is logged here or lost.
+      if (!(error instanceof ExecutionDispatchError)) {
+        console.warn(JSON.stringify({ level: "warn", message: "dispatch_delivery_failed", ...dispatchLogContext(record.reference),
+          deliveryAttempts: claimed.row.deliveryAttempts, error: describeFailure(error) }));
+      }
       return settle(claimed, null, error instanceof ExecutionDispatchError ? error.code : "scheduler_unavailable");
     }
     return settle(claimed, confirmation, "confirmation_unknown");

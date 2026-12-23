@@ -16,6 +16,7 @@ import { databaseBusyResponse, GENERIC_SERVER_MESSAGE, jsonError } from "./http/
 import { logFailure } from "@narriflow/services/log-failure";
 import { readExecutionRegistrationReceipt, executionRegistrationFailureResponse } from "./http/execution-registration";
 import { observeRequest, recordRequest, type RequestObservation } from "./http/logging";
+import { alertUploadFailure } from "./http/upload-alert";
 
 interface WorkerApiApp {
   fetch(request: Request, bindings: ApiWorkerBindings, context: ExecutionContext): Response | Promise<Response>;
@@ -56,6 +57,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
       const response = await observeRequest(observation, () => answer(request, bindings, context, observation, current));
       recordRequest({ observation, method: request.method, status: response.status, durationMs: Date.now() - startedAt,
         dbStatements: current.scope?.statements, dataset: bindings.API_METRICS });
+      alertUploadFailure({ request, status: response.status, requestId: observation.requestId, bindings, waitUntil: work => context.waitUntil(work) });
       return response;
     },
   };
@@ -100,7 +102,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
                     Object.assign(phases, { handlerMs: handledAt - startedAt, transactions, transactionMs });
                   }
                 }
-              }, { independent, deliver: settleExecutionDispatches, deliverDrains: ids => { void wakes(ids, "background"); } });
+              }, { independent, deliver: settleExecutionDispatches, deliverInBackground: ids => { void wakes(ids, "background"); } });
             } catch (cause) {
               if (!returned) throw cause;
               // A nested RPC already owns its typed registration failure.
