@@ -213,10 +213,12 @@ function gridSlotOfSwitch(clock: Clock, switchFrame: number): number {
 
 /** The variable-rate fixture's encode arguments: blue until `firstSwitch`, then
  *  red/green side panels on black (two people) until `secondSwitch`, then a
- *  blue centre panel on black. Frames the clock does not keep are dropped. */
+ *  blue centre panel on black. Frames the clock does not keep are dropped. The
+ *  picture ends by its own duration, past every window a test reads: `-shortest`
+ *  ended it at a different frame on each run, sometimes inside a window. */
 function variableRateSourceArgs(clock: Clock, firstSwitch: number, secondSwitch: number, frames: number, encode: string[] = [], videoCodec = "libx264") {
 	return (sourcePath: string): string[] => [
-		"-f", "lavfi", "-i", `color=blue:s=320x180:r=${clock.fps}`,
+		"-f", "lavfi", "-i", `color=blue:s=320x180:r=${clock.fps}:d=13`,
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
 		"-vf",
 		`drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='gte(n,${firstSwitch})',` +
@@ -226,7 +228,7 @@ function variableRateSourceArgs(clock: Clock, firstSwitch: number, secondSwitch:
 			`select='${clock.select}'`,
 		"-frames:v", String(frames),
 		"-fps_mode", "vfr",
-		"-c:v", videoCodec, ...encode, "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+		"-c:v", videoCodec, ...encode, "-pix_fmt", "yuv420p", "-c:a", "aac",
 		sourcePath,
 	];
 }
