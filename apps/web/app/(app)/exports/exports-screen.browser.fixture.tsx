@@ -4,6 +4,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { ApiRuntime } from "@narriflow/api-client";
+import { formatDateTime } from "@/lib/format";
 import type { WorkspaceExportItem } from "@narriflow/validators/api/exports";
 
 // The real Exports page on a fake API: which exports offer a delete, and what a confirmed one does.
@@ -107,6 +108,8 @@ for (const view of ["grid", "list"]) {
 		await press(buttons("Delete export")[0]!);
 		await until(() => confirmButton() !== undefined);
 		expect(page()).toContain('Delete this export of "Big idea"?');
+		// The same words as the row, so two exports of one clip can be told apart.
+		expect(browser.document.querySelector('[role="alertdialog"]')?.textContent).toContain(`9:16 · 1080p · ${formatDateTime("2026-12-24T10:00:00.000Z")}`);
 		expect(deletes).toEqual([]);
 		await press(confirmButton()!);
 		await until(() => !browser.document.querySelector(`a[href$="${READY}"]`));

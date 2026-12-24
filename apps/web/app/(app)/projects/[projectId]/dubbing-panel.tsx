@@ -334,14 +334,18 @@ export function DubbingPanel({
   });
 
   const deletion = useConfirmedDelete<ClipDubSnapshot>({
-    question: (dub) => ({
-      title: `Delete the ${languageLabel(dub.targetLanguageCode)} dub?`,
-      description:
-        dub.status === "failed"
-          ? "This removes the failed dub from the list. It cost no credits."
-          : "This permanently deletes its audio and video. The credits it used aren't returned. This can't be undone.",
-      confirmLabel: "Delete dub",
-    }),
+    question: (dub) => {
+      const clip = clips.find((candidate) => candidate.id === dub.clipId);
+      return {
+        title: `Delete the ${languageLabel(dub.targetLanguageCode)} dub?`,
+        detail: `${clip ? clipLabel(clip) : "Clip"} · ${dub.aspectRatio} · ${voiceLabel(dub.voice)}`,
+        description:
+          dub.status === "failed"
+            ? "This removes the failed dub from the list. It cost no credits."
+            : "This permanently deletes its audio and video. The credits it used aren't returned. This can't be undone.",
+        confirmLabel: "Delete dub",
+      };
+    },
     remove: async (dub) => {
       try {
         await projectCommands.deleteDub(requireClipApi(api).projects, projectId, dub.id);

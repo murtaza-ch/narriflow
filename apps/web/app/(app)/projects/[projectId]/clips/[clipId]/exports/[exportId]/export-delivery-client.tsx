@@ -394,7 +394,16 @@ export function ExportDeliveryClient({
 						flexShrink={0}
 						color="fg.muted"
 						_hover={{ bg: "danger.subtle", color: "danger.fg" }}
-						onClick={() => deletion.ask({ id: data.id, projectId, clipName: data.clipTitle })}
+						onClick={() =>
+							deletion.ask({
+								id: data.id,
+								projectId,
+								clipName: data.clipTitle,
+								ratios: data.variants.map((variant) => variant.aspectRatio),
+								resolution: data.resolution,
+								createdAt: data.createdAt,
+							})
+						}
 					>
 						<Trash2 size={14} /> Delete
 					</Button>

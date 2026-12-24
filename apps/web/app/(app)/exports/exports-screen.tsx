@@ -250,7 +250,10 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
   // An export that is still being made has nothing to delete yet.
   const remove = (item: WorkspaceExportItem, size: "xs" | "sm") =>
     canDelete && item.status !== "queued" && item.status !== "rendering" ? (
-      <DeleteIconButton size={size} label="Delete export" onClick={() => deletion.ask({ id: item.id, projectId: item.projectId, clipName: clipName(item) })} />
+      <DeleteIconButton size={size} label="Delete export" onClick={() => deletion.ask({
+        id: item.id, projectId: item.projectId, clipName: clipName(item),
+        ratios: item.variants.map((variant) => ratioLabel(variant.aspectRatio)), resolution: item.resolution, createdAt: item.createdAt,
+      })} />
     ) : null;
 
   return (

@@ -10,7 +10,8 @@ import { Trash2 } from "lucide-react";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "../projects/[projectId]/clip-action-error-copy";
 
 interface ConfirmedDelete<Target> {
-  question: (target: Target) => { title: string; description: string; confirmLabel: string };
+  /** `detail` tells the target from others with the same name, in the words its row or card uses. */
+  question: (target: Target) => { title: string; detail?: string; description: string; confirmLabel: string };
   /** Resolves also when the target is already gone: that is the goal. */
   remove: (target: Target) => Promise<unknown>;
   /** Re-reads what showed the target. */
@@ -61,6 +62,11 @@ export function useConfirmedDelete<Target>({ question, remove, refresh, deletedM
         title={words.title}
         description={
           <>
+            {words.detail ? (
+              <Text as="span" display="block" mb="2" color="fg" fontWeight="500">
+                {words.detail}
+              </Text>
+            ) : null}
             {words.description}
             {deletion.isError ? (
               <Text as="span" role="alert" display="block" mt="3" color="danger.fg">

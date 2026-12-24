@@ -395,6 +395,7 @@ test("deleting asks first, then leaves for the Exports page without reading the 
 	await click("Delete");
 	await until(() => row("Delete export") !== undefined);
 	expect(text(browser.document.body)).toContain('Delete this export of "A clip"?');
+	expect(text(browser.document.querySelector('[role="alertdialog"]')!)).toMatch(/9:16.* · 1080p · [A-Z][a-z]{2} \d+, 2026\D+\d\d:\d\d/);
 	expect(posts).toEqual([]);
 	const before = reads;
 	await click("Delete export");
