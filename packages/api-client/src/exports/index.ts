@@ -20,6 +20,7 @@ export {
   exportCommands,
   exportMutationOptions,
   invalidateAfterExportChange,
+  invalidateAfterExportDeleted,
   invalidateWorkspaceExports,
 } from "./mutations";
 export {

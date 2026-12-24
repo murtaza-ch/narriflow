@@ -16,6 +16,7 @@ import { PROGRESS_REFRESH_WINDOW_MS, nextStreamDown, useProgressStream } from "@
 import { clearProjectAccess } from "@narriflow/api-client/projects";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Box, Flex, Grid, HStack, Stack, Text } from "@chakra-ui/react";
 import {
 	AlertTriangle,
@@ -30,6 +31,7 @@ import {
 	RefreshCw,
 	Send,
 	ShieldCheck,
+	Trash2,
 	UserCheck,
 } from "lucide-react";
 import { Button, IconButton } from "@narriflow/ui/components/button";
@@ -39,6 +41,7 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import { CLIP_EXPORT_RESOLUTION_LABELS, type ClipExportSnapshot } from "@narriflow/validators";
 import { downloadUrl, saveBlob } from "@/lib/download";
 import { formatDateTime, formatDuration, formatFileSize } from "@/lib/format";
+import { useDeleteExport } from "../../../../../../_components/delete-export";
 import { renderFailureMessage } from "../../../../render-status";
 import { ErrorLine, InfoTip, Section, TILE_PROPS, Tile, TileBody } from "./delivery-tiles";
 import { EditorPackageSection } from "./editor-package-section";
@@ -99,7 +102,7 @@ export function ExportDeliveryClient({
 	editorPackageRequirement: string | null;
 	/** The plan that unlocks editor packages; `null` when the plan already allows them. */
 	editorPackageUpgrade: UpgradePrompt | null;
-	/** Role and workspace status allow links, retries and publishing; downloads stay open to every member. */
+	/** Role and workspace status allow links, retries, publishing and deleting; downloads stay open to every member. */
 	canEdit: boolean;
 	/** Role and workspace status allow starting renders, so also making an editor package. */
 	canPrepare: boolean;
@@ -128,6 +131,9 @@ export function ExportDeliveryClient({
 		null,
 	);
 	const [actionError, setActionError] = useState<string | null>(null);
+	const router = useRouter();
+	// This page is about the export, so it leaves with it; Back must not land here again.
+	const deletion = useDeleteExport({ client, scope, onDeleted: () => router.replace("/exports") });
 	const [subtitleFormat, setSubtitleFormat] = useState<"srt" | "vtt" | null>(null);
 	const lastSeqRef = useRef(initialSeq);
 	const [streamDown, setStreamDown] = useState(false);
@@ -381,7 +387,20 @@ export function ExportDeliveryClient({
 						{data.projectTitle}
 					</Text>
 				</HStack>
+				{canEdit && !active ? (
+					<Button
+						variant="ghost"
+						size="sm"
+						flexShrink={0}
+						color="fg.muted"
+						_hover={{ bg: "danger.subtle", color: "danger.fg" }}
+						onClick={() => deletion.ask({ id: data.id, projectId, clipName: data.clipTitle })}
+					>
+						<Trash2 size={14} /> Delete
+					</Button>
+				) : null}
 			</Flex>
+			{deletion.dialog}
 
 			{data.isOlderVersion ? (
 				<Flex

@@ -19,7 +19,7 @@ import type {
   ProjectPageClip,
 } from "@narriflow/validators";
 import { clipAspectRatioOptions, DUB_CREDITS_PER_MINUTE, DUB_LANGUAGES, DUB_VOICES, quotedDubCredits, userErrorMessage } from "@narriflow/validators";
-import { IDEMPOTENCY_KEY_HEADER, isApiError, type Intent } from "@narriflow/api-client";
+import { IDEMPOTENCY_KEY_HEADER, isApiError, isApiErrorCode, type Intent } from "@narriflow/api-client";
 import { invalidateProject, projectCommands, projectQueries } from "@narriflow/api-client/projects";
 import { invalidateWorkspaceUsage } from "@narriflow/api-client/workspace";
 import { useMutation, useQueries } from "@tanstack/react-query";
@@ -28,6 +28,7 @@ import { intentIn, playableMediaUrl, requireClipApi, useClipApi, type ClipApi } 
 import { browserFailureFromApiError } from "@/lib/publishing-client";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
 import { StudioEditsPendingError, checkStudioEditsElsewhere } from "./clips/[clipId]/studio/_components/studio-pending-elsewhere";
+import { DeleteIconButton, useConfirmedDelete } from "../../_components/confirmed-delete";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LockedButton, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
@@ -244,7 +245,7 @@ export function DubbingPanel({
   planRequirement: string | null;
   /** What an upgrade would add; `null` when the plan dubs. */
   upgrade: UpgradePrompt | null;
-  /** Role and workspace status allow new dubs; otherwise only finished dubs show. */
+  /** Role and workspace status allow new dubs and deleting them; otherwise only finished dubs show. */
   canEdit: boolean;
 }) {
   const { openUpgrade } = useUpgrade();
@@ -330,6 +331,30 @@ export function DubbingPanel({
       if (api && failureNeedsStateRefetch(failure)) void invalidateProject(api.queryClient, api.scope, projectId);
       setMessage(clipActionErrorCopy(failure, "Could not start the video. Please try again."));
     },
+  });
+
+  const deletion = useConfirmedDelete<ClipDubSnapshot>({
+    question: (dub) => ({
+      title: `Delete the ${languageLabel(dub.targetLanguageCode)} dub?`,
+      description:
+        dub.status === "failed"
+          ? "This removes the failed dub from the list. It cost no credits."
+          : "This permanently deletes its audio and video. The credits it used aren't returned. This can't be undone.",
+      confirmLabel: "Delete dub",
+    }),
+    remove: async (dub) => {
+      try {
+        await projectCommands.deleteDub(requireClipApi(api).projects, projectId, dub.id);
+      } catch (failure) {
+        if (!isApiErrorCode(failure, "dub_not_found")) throw failure;
+      }
+    },
+    // The price moves with it: a voice nothing plays any more is no longer free.
+    refresh: async () => {
+      if (api) await invalidateProject(api.queryClient, api.scope, projectId);
+    },
+    deletedMessage: "Dub deleted",
+    failedMessage: "The dub could not be deleted. Please try again.",
   });
 
   /** Makes a new dub, or a failed one again with the same clip, format, language and voice. */
@@ -678,6 +703,10 @@ export function DubbingPanel({
                     ) : null}
                   </Flex>
                 ) : null}
+                {/* A dub that is still being made has nothing to delete yet. */}
+                {canEdit && (dub.status === "failed" || (dub.status === "completed" && dub.video.status !== "rendering")) ? (
+                  <DeleteIconButton label={`Delete ${languageLabel(dub.targetLanguageCode)} dub`} onClick={() => deletion.ask(dub)} />
+                ) : null}
               </Flex>
             );
           })}
@@ -685,6 +714,7 @@ export function DubbingPanel({
       ) : (
         <DubsEmpty canEdit={canEdit} />
       )}
+      {deletion.dialog}
     </Stack>
   );
 }

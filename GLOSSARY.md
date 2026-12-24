@@ -377,7 +377,7 @@ One Workspace-owned claim on a UTC month's credits for one intake, keyed by its 
 _Avoid_: Quota row, usage counter, minutes balance, credit balance
 
 **Dub Credit Debit**:
-The credits of one dub that makes a new voice: 5 per started minute of the clip's edited length, from the same monthly allowance as Processing Usage Reservations. It is held when the dub is accepted, charged when the voice is ready and released when the dub fails, a lost provider answer included. A dub of the same clip that says the same words at the same times in the same language and voice plays the first dub's voice and has no debit.
+The credits of one dub that makes a new voice: 5 per started minute of the clip's edited length, from the same monthly allowance as Processing Usage Reservations. It is held when the dub is accepted, charged when the voice is ready and released when the dub fails, a lost provider answer included. A dub of the same clip that says the same words at the same times in the same language and voice plays the first dub's voice and has no debit. Deleting a dub returns no credits.
 _Avoid_: Dub allowance, dub quota
 
 **Content Credit Debit**:

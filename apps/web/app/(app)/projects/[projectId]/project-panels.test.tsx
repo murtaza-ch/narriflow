@@ -186,6 +186,17 @@ describe("Dubbing panel", () => {
 		expect(html).not.toContain("Render again");
 	});
 
+	test("a finished or failed dub can be deleted by people who can edit, one being made can't", () => {
+		const offers = (dub: Record<string, unknown>, canEdit = true) => dubbing({ canEdit, dubs: [dubWith(dub)] }).includes('aria-label="Delete Spanish (Latin America) dub"');
+		expect(offers({})).toBe(true);
+		expect(offers({ status: "failed", video: { status: "none", errorCode: null } })).toBe(true);
+		expect(offers({ video: { status: "failed", errorCode: "ffmpeg_render_failed" } })).toBe(true);
+		expect(offers({}, false)).toBe(false);
+		expect(offers({ status: "queued", video: { status: "none", errorCode: null } })).toBe(false);
+		expect(offers({ status: "processing", video: { status: "none", errorCode: null } })).toBe(false);
+		expect(offers({ video: { status: "rendering", errorCode: null } })).toBe(false);
+	});
+
 	test("a failed dub shows the specific reason and offers Dub again", () => {
 		const html = dubbing({
 			dubs: [dubWith({ status: "failed", errorCode: "dub_narration_unfit", durationSec: null, video: { status: "none", errorCode: null } })],

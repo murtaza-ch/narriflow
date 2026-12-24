@@ -28,6 +28,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { liveRead, useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { formatDateTime } from "@/lib/format";
+import { DeleteIconButton } from "../_components/confirmed-delete";
+import { useDeleteExport } from "../_components/delete-export";
 import { useWorkspaceBootstrap } from "../_components/usage";
 import { ExportFilters } from "./export-filters";
 import { ExportPreview } from "./export-preview";
@@ -200,7 +202,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
   // Exports change on Workspace progress patches; the live read bounds a missed one while an
   // export on screen renders.
   const workspaceDown = useWorkspaceProgress(runtime, scope);
-  // Independent reads start together; the bootstrap only decides whether Retry shows.
+  // Independent reads start together; the bootstrap only decides whether Retry and Delete show.
   const list = useQuery({
     ...exportQueries.workspaceList(client, scope, filters),
     ...liveRead<WorkspaceExportPageData>({
@@ -211,6 +213,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
   });
   const projectsQuery = useQuery(exportQueries.workspaceProjects(client, scope));
   const bootstrap = useWorkspaceBootstrap(scope);
+  const deletion = useDeleteExport({ client, scope });
 
   if (list.isError || projectsQuery.isError) {
     return (
@@ -227,6 +230,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
   const projects = projectsQuery.data.projects;
   const exports = exportPage.items;
   const canRetry = bootstrap.data?.capabilities["processing.consume"] === true;
+  const canDelete = bootstrap.data?.capabilities["content.edit"] === true;
   const hasFilters = Boolean(filters.status || filters.q || filters.project || filters.ratio || filters.from || filters.to);
 
   const downloadsOf = (item: WorkspaceExportItem) => item.variants.filter((variant) => variant.hasAsset);
@@ -237,10 +241,16 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
       ratio: RATIO_VALUE[(ready ?? item.variants[0])?.aspectRatio ?? "ratio_9_16"],
     };
   };
+  const clipName = (item: WorkspaceExportItem) => item.clip.title?.trim() || item.clip.hookText;
   const detailsHref = (item: WorkspaceExportItem) => `/projects/${item.projectId}/clips/${item.clipId}/exports/${item.id}`;
   const retry = (item: WorkspaceExportItem) =>
     canRetry && (item.status === "failed" || item.status === "partial_ready") ? (
       <RetryButton client={client} scope={scope} item={item} />
+    ) : null;
+  // An export that is still being made has nothing to delete yet.
+  const remove = (item: WorkspaceExportItem, size: "xs" | "sm") =>
+    canDelete && item.status !== "queued" && item.status !== "rendering" ? (
+      <DeleteIconButton size={size} label="Delete export" onClick={() => deletion.ask({ id: item.id, projectId: item.projectId, clipName: clipName(item) })} />
     ) : null;
 
   return (
@@ -303,7 +313,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
                   </Box>
                   <Stack gap="1" minW="0">
                     <Link href={detailsHref(item)}>
-                      <Text fontSize="14px" fontWeight="500" truncate _hover={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>{item.clip.title?.trim() || item.clip.hookText}</Text>
+                      <Text fontSize="14px" fontWeight="500" truncate _hover={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>{clipName(item)}</Text>
                     </Link>
                     <Text fontSize="12px" color="fg.subtle" truncate>{item.project.title} · {formatDateTime(item.createdAt)}</Text>
                   </Stack>
@@ -321,6 +331,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
                   <Button size="sm" variant="ghost" asChild>
                     <Link href={detailsHref(item)}>Open <ArrowUpRight size={13} /></Link>
                   </Button>
+                  {remove(item, "sm")}
                 </Flex>
               </Flex>
             );
@@ -334,7 +345,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
             return (
               <Stack key={item.id} gap="3" minW="0" className="group">
                 <Box position="relative" aspectRatio={9 / 16} borderRadius="l2" overflow="hidden">
-                  <Link href={detailsHref(item)} aria-label={`Open ${item.clip.title?.trim() || item.clip.hookText}`}>
+                  <Link href={detailsHref(item)} aria-label={`Open ${clipName(item)}`}>
                     <ExportPreview src={preview.src} ratio={preview.ratio} status={item.status} progress={item.progress} />
                   </Link>
                   <Flex position="absolute" top="2" left="2" right="2" justify="space-between" gap="1" pointerEvents="none">
@@ -350,12 +361,12 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
                 </Box>
                 <Stack gap="1" minW="0">
                   <Link href={detailsHref(item)}>
-                    <Text fontSize="13.5px" fontWeight="500" lineClamp={2} _hover={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>{item.clip.title?.trim() || item.clip.hookText}</Text>
+                    <Text fontSize="13.5px" fontWeight="500" lineClamp={2} _hover={{ textDecoration: "underline", textUnderlineOffset: "3px" }}>{clipName(item)}</Text>
                   </Link>
                   <Text fontSize="12px" color="fg.subtle" truncate>{item.project.title}</Text>
                   <Text fontSize="11.5px" color="fg.subtle" fontVariantNumeric="tabular-nums">{formatDateTime(item.createdAt)}</Text>
                 </Stack>
-                <Flex gap="1.5" wrap="wrap">
+                <Flex gap="1.5" wrap="wrap" align="center">
                   {downloads.map((variant) => (
                     <DownloadButton key={variant.id} client={client} exportId={item.id} variantId={variant.id} size="xs" ariaLabel={`Download ${ratioLabel(variant.aspectRatio)}`}>
                       <Download size={12} />
@@ -364,6 +375,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
                     </DownloadButton>
                   ))}
                   {retry(item)}
+                  <Box ms="auto">{remove(item, "xs")}</Box>
                 </Flex>
               </Stack>
             );
@@ -376,6 +388,7 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
 					{exportPage.nextCursor && <Button size="sm" variant="subtle" asChild><Link href={exportHref({ ...urlParams, cursor: exportPage.nextCursor }, "view", view)}>Next</Link></Button>}
 				</Flex>
 			)}
+      {deletion.dialog}
     </Stack>
   );
 }

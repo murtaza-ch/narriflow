@@ -10,6 +10,7 @@ import { notificationBodyRetainUntil } from "./delivery-body-cleanup";
 import { tryDerivePeaksStorageKey } from "./clip-preview-storage";
 import { brandRowOwnerWorkspaceWhere } from "./brand-ownership";
 import { executionUploadMayBeStored } from "./execution-upload-evidence";
+import { renderGroupConfigurationFromIdentity } from "./render-group-contract";
 
 type Tx = Prisma.TransactionClient;
 /** Which kind of reference holds a row, and so how long until it is asked again.
@@ -82,13 +83,18 @@ const SETTLED_WORKFLOW_RUN: readonly string[] = ["completed", "partial", "failed
  * 3. no ordinary ClipRender of the Clip lacks a file: a pending, rendering or failed replacement holds every older
  *    file, because the replacement may never produce one;
  * 4. no ClipRender, export variant or frozen publication of the Clip names the key. A duplicated Clip always gets its
- *    own keys, so no row of another Clip can name it. Each lookup goes through a Clip index. */
-async function renderVariantHeld(tx: Tx, key: string, group: { clipId: string; status: RenderGroupStatus; workflowRun: { projectId: string; status: string } }): Promise<HoldKind | "superseded"> {
+ *    own keys, so no row of another Clip can name it. Each lookup goes through a Clip index.
+ * Rules 2 and 3 protect the last copy of a Clip that may have to do without a new render. A person who deletes an
+ * export (or a dub, with its video) asks for the file to go, so they do not apply to a deleted export's files. */
+async function renderVariantHeld(tx: Tx, key: string, group: { clipId: string; exportIdentity: string; status: RenderGroupStatus; workflowRun: { projectId: string; status: string } }): Promise<HoldKind | "superseded"> {
   if (!SETTLED_RENDER_GROUP.includes(group.status) || !SETTLED_WORKFLOW_RUN.includes(group.workflowRun.status)) return "other";
-  const project = await tx.project.findUnique({ where: { id: group.workflowRun.projectId }, select: { sourceStorageKey: true } });
-  if (!project?.sourceStorageKey) return "project";
   const clipId = group.clipId;
-  if (await tx.clipRender.findFirst({ where: { clipId, exportVariantId: null, storageKey: null }, select: { id: true } })) return "other";
+  const { exportId } = renderGroupConfigurationFromIdentity(clipId, group.exportIdentity);
+  if (!exportId || await tx.clipExport.findUnique({ where: { id: exportId }, select: { id: true } })) {
+    const project = await tx.project.findUnique({ where: { id: group.workflowRun.projectId }, select: { sourceStorageKey: true } });
+    if (!project?.sourceStorageKey) return "project";
+    if (await tx.clipRender.findFirst({ where: { clipId, exportVariantId: null, storageKey: null }, select: { id: true } })) return "other";
+  }
   if (await tx.clipRender.findFirst({ where: { clipId, storageKey: key }, select: { id: true } }) ||
     await tx.clipExportVariant.findFirst({ where: { storageKey: key, export: { clipId } }, select: { id: true } }) ||
     await tx.frozenPublicationState.findFirst({ where: { storageKey: key, clipExport: { clipId } }, select: { id: true } })) return "project";
@@ -130,7 +136,7 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
       return byProject(Boolean(job && await projectHeld(tx, job.projectId) && await tx.clip.findFirst({ where: { id: job.clipId, projectId: job.projectId }, select: { id: true } })));
     }
     case "render_group": {
-      const job = await tx.renderGroup.findUnique({ where: { id }, select: { clipId: true, status: true, workflowRun: { select: { projectId: true, status: true } } } });
+      const job = await tx.renderGroup.findUnique({ where: { id }, select: { clipId: true, exportIdentity: true, status: true, workflowRun: { select: { projectId: true, status: true } } } });
       if (!job || !await projectHeld(tx, job.workflowRun.projectId) || !await tx.clip.findFirst({ where: { id: job.clipId, projectId: job.workflowRun.projectId }, select: { id: true } })) return null;
       if (artifact.role === "editor_package") return editorPackageHeld(tx, artifact.storageKey, job.clipId, now);
       return artifact.role === "render_variant" ? renderVariantHeld(tx, artifact.storageKey, job) : "project";
@@ -143,6 +149,11 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
         if (!bundle) return null;
         if (["queued", "building"].includes(bundle.status) && ["queued", "running", "waiting"].includes(job.status)) return "project";
         return byProject(bundle.status === "completed" && bundle.storageKey === artifact.storageKey && (!bundle.expiresAt || bundle.expiresAt > now));
+      }
+      // A dubbing run's files are its dub's voice and the evidence behind it. A dub whose voice other dubs play keeps
+      // its row (`removedAt`), so a run without a dub made nothing that is still used: its dub or Clip was deleted.
+      if (job?.stage === "dubbing" && !await tx.clipDub.findUnique({ where: { workflowRunId: id }, select: { id: true } })) {
+        return SETTLED_WORKFLOW_RUN.includes(job.status) ? "superseded" : "other";
       }
       return byProject(Boolean(job && await projectHeld(tx, job.projectId)));
     }
@@ -209,8 +220,8 @@ async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligat
 /** Only known exact references are read. Outstanding grants and bounded native
  * HTTP drain first; the storage adapter then aborts exact-key MPUs before delete.
  * Project-backed committed evidence is retained through its Project lifetime,
- * except a superseded render file (`renderVariantHeld`), released after its grace,
- * and an Editor Package (`editorPackageHeld`), released at a fixed instant.
+ * except a superseded render file (`renderVariantHeld`) and a deleted dub's files,
+ * released after a grace, and an Editor Package (`editorPackageHeld`), released at a fixed instant.
  * Private probe evidence remains held until its owning row is purged. */
 export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent, now) => {
   const library = await libraryRowHolds(tx, intent.objectKey, now);

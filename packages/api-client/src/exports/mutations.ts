@@ -7,7 +7,7 @@ import type {
   ExportBundleDownloadGrant,
   ExportDownloadGrant,
 } from "@narriflow/validators/api/exports";
-import { IDEMPOTENCY_KEY_HEADER, invalidateScoped, type WorkspaceScope } from "../core";
+import { IDEMPOTENCY_KEY_HEADER, invalidateScoped, scopedKey, type WorkspaceScope } from "../core";
 import { invalidateProject } from "../projects";
 import { invalidateWorkspaceUsage } from "../workspace/queries";
 import type { ExportsClient } from "./index";
@@ -79,6 +79,14 @@ export const exportCommands = {
       .then((response) => response.json());
   },
 
+  /**
+   * Permanent. Treat a 404 `export_not_found` as success: the export is already gone. Refused with
+   * `export_has_publication_history`, `export_has_open_proposal`, `export_delete_in_progress` or `export_delete_busy`.
+   */
+  remove(client: ExportsClient, exportId: string) {
+    return client.workspace.exports[":exportId"].$delete({ param: { exportId } }).then((response) => response.json());
+  },
+
   /** Requeues the failed variants of one export (the delivery page). */
   retry(client: ExportsClient, projectId: string, clipId: string, exportId: string) {
     return client.projects[":id"].clips[":clipId"].exports[":exportId"].retry
@@ -145,6 +153,20 @@ export const exportCommands = {
 
 /** Mutations never retry on their own; spread into `useMutation` options. */
 export const exportMutationOptions = { retry: false } as const;
+
+/**
+ * After an export was deleted (or found already gone): every read that listed it. Its own read is
+ * left alone, so its page does not turn into a 404 before it has navigated away.
+ */
+export async function invalidateAfterExportDeleted(queryClient: QueryClient, scope: WorkspaceScope, projectId: string, exportId: string) {
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: scopedKey(scope, "exports") as unknown[],
+      predicate: (query) => !JSON.stringify(query.queryKey).includes(exportId),
+    }),
+    invalidateProject(queryClient, scope, projectId),
+  ]);
+}
 
 /** The Exports page lists changed (a retry was accepted): lists and card progress. */
 export function invalidateWorkspaceExports(queryClient: QueryClient, scope: WorkspaceScope) {

@@ -2423,6 +2423,9 @@ model ClipDub {
   /// The dub whose voice this one plays, always one that made its own. Such a
   /// dub is born completed: it has no run, no request and no credit debit.
   voiceDubId String? @db.Uuid
+  /// When a person deleted a dub whose voice other dubs still play. Such a row only keeps
+  /// the voice: every read that shows, renders or replays a dub filters `removedAt: null`.
+  removedAt DateTime?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   clip    Clip    @relation(fields: [clipId, projectId], references: [id, projectId], onDelete: Cascade)

@@ -326,6 +326,16 @@ export function createProjectsRoutes(deps: ProjectsRouteDeps) {
       },
     )
 
+    // Permanently deletes one dub: its video, and its voice unless another dub of the clip plays it.
+    .delete(
+      "/projects/:id/dubs/:dubId",
+      uuidParams("id", "dubId"),
+      async (c) => {
+        await dubbingService.deleteDub(getActor(c), c.req.param("id"), c.req.param("dubId"));
+        return c.json({ ok: true as const }, 200);
+      },
+    )
+
     .post(
       "/projects/:id/dubs/:dubId/render",
       uuidParams("id", "dubId"),

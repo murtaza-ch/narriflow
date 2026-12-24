@@ -19,6 +19,7 @@ import {
   workspaceAllowsCapability,
   type ClipAspectRatio,
   resolvePricingTier,
+  userErrorMessage,
   type ClipDubQuote,
   type ClipDubSnapshot,
   type RequestClipDubInput,
@@ -28,6 +29,7 @@ import { reserveDubCredits } from "./dub-credits";
 import { getProcessingUsage } from "./processing-usage-runtime";
 import { flushWorkspaceEvents } from "./workspace-event";
 import { flushProjectProgressDrains } from "./progress-outbox";
+import { releaseExecutionFiles } from "./media-cleanup-release";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { analyticsService } from "./analytics.service";
 import { presignDownloadUrl } from "./r2-storage";
@@ -60,6 +62,7 @@ const dubbingFailureCatalog = {
   clip_not_found: "missing",
   dub_asset_missing: "missing",
   dub_clip_superseded: "conflict",
+  dub_delete_in_progress: "conflict",
   dub_not_found: "missing",
   dub_not_ready: "conflict",
   dub_price_changed: "conflict",
@@ -188,12 +191,16 @@ async function requireDubbingAccess(tx: Prisma.TransactionClient, scope: ActorSc
   return workspace.pricingTier;
 }
 
+/** The dubs people have. A removed one stays only while other dubs play its voice (`deleteDub`); a request may still
+ * find its voice (`findDubVoice`, the free voices of a quote), and nothing else may find it. */
+const listedDubWhere = { removedAt: null } as const satisfies Prisma.ClipDubWhereInput;
+
 /** A dub belongs to one editor revision: an edited clip is a new dub, though it may play the same voice. */
 function dubIdentity(source: DubSource, request: ParsedDubRequest) {
   return { clipId: source.id, targetLanguageCode: request.targetLanguageCode, voice: request.voice, aspectRatio: clipAspectRatioToDb[request.aspectRatio], editorRevision: source.editorRevision };
 }
 const currentDubWhere = (source: DubSource, request: ParsedDubRequest) =>
-  ({ ...dubIdentity(source, request), status: { in: ["queued", "processing", "completed"] } }) satisfies Prisma.ClipDubWhereInput;
+  ({ ...dubIdentity(source, request), ...listedDubWhere, status: { in: ["queued", "processing", "completed"] } }) satisfies Prisma.ClipDubWhereInput;
 
 type DubPlan = Pick<FrozenDubbingRequest, "segments" | "editedDurationSec" | "sourceLanguageCode"> & { credits: number };
 const dubTranscript = (plan: Pick<DubPlan, "segments">) => plan.segments.map((segment) => segment.text).join(" ");
@@ -242,7 +249,7 @@ export class DubbingService {
     const prisma = requirePrisma();
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
     const rows = await prisma.clipDub.findMany({
-      where: { projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+      where: { projectId, ...listedDubWhere, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
       include: dubVideoInclude,
       orderBy: [{ createdAt: "desc" }],
     });
@@ -287,7 +294,7 @@ export class DubbingService {
     // An accepted dub replays without another charge: completed returns its
     // output, a live one returns the run that owns it. The same request again
     // keeps the dub it made, also when the clip was edited since.
-    const existing = await prisma.clipDub.findFirst({ where: { workflowRun: { projectId, idempotencyKey, stage: "dubbing" }, status: { not: "failed" } }, include: dubVideoInclude })
+    const existing = await prisma.clipDub.findFirst({ where: { workflowRun: { projectId, idempotencyKey, stage: "dubbing" }, ...listedDubWhere, status: { not: "failed" } }, include: dubVideoInclude })
       ?? await prisma.clipDub.findFirst({ where: currentDubWhere(source, parsed), include: dubVideoInclude });
     if (existing?.status === "completed") return accepted(existing, null);
     if (existing) {
@@ -329,7 +336,7 @@ export class DubbingService {
             }
           }
           // The same request again: whatever the clip's revision is now, it keeps its dub.
-          const own = await tx.clipDub.findFirst({ where: { workflowRunId: run.id }, include: dubVideoInclude });
+          const own = await tx.clipDub.findFirst({ where: { workflowRunId: run.id, ...listedDubWhere }, include: dubVideoInclude });
           if (own) return own;
           if (!run.created) throw new DubbingFailureError("dubbing_idempotency_conflict", "This request key already identifies a different dubbing request.");
           const admission = await requireExecutionAdmissionOpen(tx);
@@ -433,7 +440,7 @@ export class DubbingService {
     const prisma = requirePrisma();
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume");
     const load = () => prisma.clipDub.findFirst({
-      where: { id: dubId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+      where: { id: dubId, projectId, ...listedDubWhere, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
       include: dubVideoInclude,
     });
     const dub = await load();
@@ -446,7 +453,9 @@ export class DubbingService {
     } else {
       try {
         await prisma.$transaction(async (tx) => {
-          await requireExecutionAdmissionOpen(tx);
+          assertExecutionAdmissionOpen(await getWorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId));
+          // A delete takes the same lock: a dub deleted since the read above gets no video.
+          if (!await tx.clipDub.findFirst({ where: { id: dub.id, ...listedDubWhere }, select: { id: true } })) throw new DubbingFailureError("dub_not_found", "Dub not found.");
           await admitDubVideo(tx, {
             dubId: dub.id,
             projectId,
@@ -469,6 +478,46 @@ export class DubbingService {
     return toDubSnapshot(updated);
   }
 
+  /**
+   * Permanently deletes one dub: its video and, unless another dub of the clip
+   * plays it, its voice. A voice that is still played keeps its row, hidden
+   * (`removedAt`), until the last dub that plays it is deleted. Credits are not
+   * refunded. Refused while the dub or its video is being made.
+   */
+  async deleteDub(scope: ActorScope, projectId: string, dubId: string): Promise<void> {
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit");
+    await requirePrisma().$transaction(async (tx) => {
+      const where = { id: dubId, projectId, ...listedDubWhere, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } } satisfies Prisma.ClipDubWhereInput;
+      if (!await tx.clipDub.findFirst({ where, select: { id: true } })) throw new DubbingFailureError("dub_not_found", "Dub not found.");
+      // Dubs, their videos and reused voices start under this lock, so none can start until this commits.
+      await getWorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId);
+      const dub = await tx.clipDub.findFirst({
+        where,
+        select: { id: true, status: true, updatedAt: true, workflowRunId: true, workflowRun: { select: { status: true } }, reuses: { select: { id: true }, take: 1 },
+          export: { select: { id: true, variants: { select: { status: true, storageKey: true } } } },
+          voiceDub: { select: { id: true, removedAt: true, workflowRunId: true, reuses: { where: { id: { not: dubId } }, select: { id: true }, take: 1 } } } },
+      });
+      if (!dub) throw new DubbingFailureError("dub_not_found", "Dub not found.");
+      const video = dub.export?.variants ?? [];
+      if (dub.status === "queued" || dub.status === "processing" || LIVE_RUN.some((status) => status === dub.workflowRun?.status) ||
+        video.some((variant) => variant.status === "pending" || variant.status === "rendering")) throw new DubbingFailureError("dub_delete_in_progress", userErrorMessage("dub_delete_in_progress")!);
+
+      if (dub.reuses.length > 0) {
+        if (dub.export) await tx.clipExport.delete({ where: { id: dub.export.id } });
+        // `updatedAt` stays: the dub metrics read it as the time the dub finished.
+        await tx.clipDub.update({ where: { id: dub.id }, data: { removedAt: new Date(), updatedAt: dub.updatedAt } });
+      } else {
+        // The last dub that plays a removed dub's voice takes that voice with it.
+        const unplayedVoice = dub.voiceDub?.removedAt && dub.voiceDub.reuses.length === 0 ? dub.voiceDub : null;
+        const gone = unplayedVoice ? [dub, unplayedVoice] : [dub];
+        await tx.clipDub.deleteMany({ where: { id: { in: gone.map((row) => row.id) } } });
+        // Everything a dubbing run made: the voice and the evidence behind it.
+        await releaseExecutionFiles(tx, { attempt: { dispatch: { subjectKind: "workflow_run", subjectId: { in: gone.flatMap((row) => row.workflowRunId ?? []) } } } });
+      }
+      await releaseExecutionFiles(tx, { storageKey: { in: video.flatMap((variant) => variant.storageKey ?? []) } });
+    });
+  }
+
   async getDubDownloadUrl(
     scope: ActorScope,
     projectId: string,
@@ -478,7 +527,7 @@ export class DubbingService {
     const prisma = requirePrisma();
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download");
     const dub = await prisma.clipDub.findFirst({
-      where: { id: dubId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+      where: { id: dubId, projectId, ...listedDubWhere, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
       include: { clip: true, ...dubVideoInclude },
     });
 

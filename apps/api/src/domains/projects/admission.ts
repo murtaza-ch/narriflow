@@ -28,6 +28,7 @@ export const projectsAdmission = {
   "GET /projects/:id/dubs": { kind: "project", capability: "content.view", projectParam: "id", support: true },
   "GET /projects/:id/dubs/quote": { kind: "project", capability: "content.view", projectParam: "id", support: true },
   "POST /projects/:id/dubs": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "dubs", limit: 20 } },
+  "DELETE /projects/:id/dubs/:dubId": { kind: "project", capability: "content.edit", projectParam: "id" },
   "POST /projects/:id/dubs/:dubId/render": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "dub-render", limit: 12 } },
   "GET /projects/:id/dubs/:dubId/download": { kind: "project", capability: "content.download", projectParam: "id" },
 } as const satisfies AdmissionTable;

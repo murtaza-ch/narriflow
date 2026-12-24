@@ -46,6 +46,8 @@ import type {
 } from "@narriflow/validators/api/exports";
 import { syncClipExportAggregate } from "./clip-export-aggregates";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
+import { exportWithHistoryWhere } from "./clip-history";
+import { releaseExecutionFiles } from "./media-cleanup-release";
 import { flushProjectProgressDrains } from "./progress-outbox";
 import { appendWorkflowEvent } from "./workflow-event-append";
 import { flushWorkspaceEvents } from "./workspace-event";
@@ -99,6 +101,10 @@ const clipExportFailureCatalog = {
   editor_package_source_not_ready: "conflict",
   editor_package_unsupported_source: "unprocessable",
   editor_revision_conflict: "conflict",
+  export_delete_busy: "conflict",
+  export_delete_in_progress: "conflict",
+  export_has_open_proposal: "conflict",
+  export_has_publication_history: "conflict",
   export_not_found: "missing",
   export_not_ready: "conflict",
   export_snapshot_missing: "unprocessable",
@@ -123,6 +129,12 @@ export class ClipExportError extends ExpectedDomainFailureError<ClipExportFailur
 type EditorPackageFailureCode = Extract<ClipExportFailureCode, `editor_package_${string}`>;
 
 function editorPackageError(code: EditorPackageFailureCode): ClipExportError {
+  return new ClipExportError(code, userErrorMessage(code)!);
+}
+
+type ExportDeleteRefusal = Extract<ClipExportFailureCode, `export_delete_${string}` | `export_has_${string}`>;
+
+function exportDeleteRefusal(code: ExportDeleteRefusal): ClipExportError {
   return new ClipExportError(code, userErrorMessage(code)!);
 }
 
@@ -1650,6 +1662,53 @@ export class ClipExportService {
       await flushWorkspaceEvents(tx);
       for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
       return true;
+    });
+  }
+
+  /**
+   * Permanently deletes one export with its files, share links and Editor
+   * Packages. The clip stays, and the same export can be made again. Refused
+   * while the export or something made from it is still in progress, while a
+   * Proposal waits on it, and once publishing or review evidence names it.
+   */
+  async deleteExport(scope: ActorScope, exportId: string): Promise<void> {
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit");
+    await requirePrisma().$transaction(async (tx) => {
+      const where = {
+        id: exportId,
+        ...ordinaryClipExportWhere,
+        workspaceId: scope.workspaceId,
+        project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+      } satisfies Prisma.ClipExportWhereInput;
+      const owned = await tx.clipExport.findFirst({ where, select: { projectId: true } });
+      if (!owned) throw new ClipExportError("export_not_found", "Export not found");
+      // Renders, retries and Editor Packages start under this lock, so none can start until this commits.
+      await new WorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, owned.projectId, scope.workspaceId);
+      const row = await tx.clipExport.findFirst({
+        where,
+        select: { variants: { select: { id: true, status: true, storageKey: true,
+          editorPackage: { select: { status: true, variants: { select: { storageKey: true } } } } } } },
+      });
+      if (!row) throw new ClipExportError("export_not_found", "Export not found");
+      if (row.variants.some((variant) => variant.status === "pending" || variant.status === "rendering")) throw exportDeleteRefusal("export_delete_in_progress");
+      const packages = row.variants.flatMap((variant) => variant.editorPackage ?? []);
+      if (packages.some((item) => item.status === "queued" || item.status === "rendering")) throw exportDeleteRefusal("export_delete_busy");
+
+      // Posts, reviews, ZIPs and thumbnails do not take that lock. Their rows reference these, so each either
+      // committed before the locks below and is seen by the checks after them, or waits and finds the export gone.
+      await tx.$queryRaw`SELECT "id" FROM "ClipExport" WHERE "id" = ${exportId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "ClipExportVariant" WHERE "exportId" = ${exportId}::uuid ORDER BY "id" FOR UPDATE`;
+      const uses = (use: Prisma.ClipExportWhereInput) => tx.clipExport.findFirst({ where: { AND: [{ id: exportId }, use] }, select: { id: true } });
+      if (await uses(exportWithHistoryWhere)) throw exportDeleteRefusal("export_has_publication_history");
+      if (await uses({ variants: { some: { socialPostProposals: { some: { socialPost: { status: "draft" } } } } } })) throw exportDeleteRefusal("export_has_open_proposal");
+      if (await uses({ OR: [
+        { campaignOperationItems: { some: { operation: { bundle: { status: { in: ["queued", "building"] } } } } } },
+        { variants: { some: { thumbnailFrameOperations: { some: { status: { in: ["queued", "processing"] } } } } } },
+      ] })) throw exportDeleteRefusal("export_delete_busy");
+
+      const files = [...row.variants, ...packages.flatMap((item) => item.variants)].flatMap((variant) => variant.storageKey ?? []);
+      await tx.clipExport.delete({ where: { id: exportId } });
+      await releaseExecutionFiles(tx, { storageKey: { in: files } });
     });
   }
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/query-core";
 import { scopedKey } from "../core";
 import { errorResponse, fakeFetch, jsonResponse, USER, WORKSPACE_A } from "../core/test-helpers";
-import { EXPORT_ATTACHMENT_MAX_BYTES, createExportsClient, exportCommands, exportQueries, fetchSubtitleFile, invalidateAfterExportChange, rendersActive } from "./index";
+import { EXPORT_ATTACHMENT_MAX_BYTES, createExportsClient, exportCommands, exportQueries, fetchSubtitleFile, invalidateAfterExportChange, invalidateAfterExportDeleted, rendersActive } from "./index";
 
 const PROJECT = "40000000-0000-4000-8000-000000000001";
 const CLIP = "40000000-0000-4000-8000-000000000002";
@@ -108,6 +108,28 @@ describe("commands", () => {
     await exportCommands.retryWorkspaceExport(client, EXPORT);
     expect(calls[0]?.url).toBe(`${BASE}/workspace/exports/${EXPORT}/retry`);
     expect(calls[0]?.init.method).toBe("POST");
+  });
+
+  test("a delete names only the export", async () => {
+    const { client, calls } = clientWith(() => jsonResponse({ ok: true }));
+    await exportCommands.remove(client, EXPORT);
+    expect(calls[0]?.url).toBe(`${BASE}/workspace/exports/${EXPORT}`);
+    expect(calls[0]?.init.method).toBe("DELETE");
+  });
+
+  test("a deleted export refreshes what listed it, never its own read", async () => {
+    const queryClient = new QueryClient();
+    const own = scopedKey(scope, "exports", "detail", { id: PROJECT, clipId: CLIP, exportId: EXPORT });
+    const others = [
+      scopedKey(scope, "exports", "workspace-list", {}),
+      scopedKey(scope, "exports", "render-states", PROJECT),
+      scopedKey(scope, "exports", "detail", { id: PROJECT, clipId: CLIP, exportId: VARIANT }),
+      scopedKey(scope, "projects", "detail", PROJECT),
+    ];
+    for (const key of [own, ...others]) queryClient.setQueryData(key as unknown[], 1);
+    await invalidateAfterExportDeleted(queryClient, scope, PROJECT, EXPORT);
+    const stale = (key: unknown) => queryClient.getQueryState(key as unknown[])?.isInvalidated;
+    expect([stale(own), ...others.map(stale)]).toEqual([false, true, true, true, true]);
   });
 
   test("starting an export and a bundle send the intent's Idempotency-Key", async () => {

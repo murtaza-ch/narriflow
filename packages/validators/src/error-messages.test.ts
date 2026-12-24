@@ -171,6 +171,13 @@ describe("userErrorMessage", () => {
     expect(userErrorMessage("dub_narration_unfit")).toContain("too long to fit");
   });
 
+  test("a delete that is refused says why and what to do", () => {
+    for (const code of ["export_delete_in_progress", "export_delete_busy", "export_has_open_proposal", "export_has_publication_history", "dub_delete_in_progress"]) {
+      expect(hasUserErrorMessage(code)).toBe(true);
+      expect(userErrorMessage(code)).toMatch(/[Dd]elete the (export|project)|Delete it once/);
+    }
+  });
+
   test("returns the generic fallback for an unknown code", () => {
     expect(userErrorMessage("totally_unknown_code")).toBe(
       "Something went wrong. Please try again or contact support.",

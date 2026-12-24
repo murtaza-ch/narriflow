@@ -194,6 +194,35 @@ describe("Workspace export retry", () => {
   });
 });
 
+describe("Workspace export delete", () => {
+  const url = `/api/workspace/exports/${EXPORT_ID}`;
+  const remove = { method: "DELETE" };
+
+  test("deletes through the service", async () => {
+    const deleteExport = mock(async () => {});
+    const app = appWith({ clipExportService: { deleteExport } as never });
+    const response = await request(app, url, remove);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(deleteExport.mock.calls[0]).toMatchObject([{ actorUserId: "actor-user", workspaceId: "workspace-a" }, EXPORT_ID]);
+  });
+
+  test("a viewer cannot delete, and a refusal keeps its code and words", async () => {
+    const deleteExport = mock(async () => { throw new ClipExportError("export_has_publication_history", "Kept as the record"); });
+    expect((await request(appWith({ clipExportService: { deleteExport } as never }, { role: "viewer" }), url, remove)).status).toBe(403);
+    expect(deleteExport).not.toHaveBeenCalled();
+    const refused = await request(appWith({ clipExportService: { deleteExport } as never }), url, remove);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: "export_has_publication_history", message: "Kept as the record" });
+  });
+
+  test("an id that is not an id reaches nothing", async () => {
+    const deleteExport = mock(async () => {});
+    expect((await request(appWith({ clipExportService: { deleteExport } as never }), "/api/workspace/exports/nope", remove)).status).toBe(400);
+    expect(deleteExport).not.toHaveBeenCalled();
+  });
+});
+
 describe("project render states", () => {
   const url = `/api/projects/${PROJECT_ID}/exports/render-states`;
 

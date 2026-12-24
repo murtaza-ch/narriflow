@@ -59,6 +59,20 @@ describe("project controls", () => {
     expect(await refused.json()).toMatchObject({ error: "project_has_active_workflow" });
   });
 
+  test("deletes one dub through the service; a viewer cannot", async () => {
+    const DUB = "50000000-0000-4000-8000-000000000001";
+    const deleteDub = mock(async () => undefined);
+    const url = `/api/projects/${PROJECT_ID}/dubs/${DUB}`;
+    const remove = { method: "DELETE", headers: signedInHeaders };
+    const response = await projectsApp({ dubbingService: { deleteDub } }).request(url, remove);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(deleteDub).toHaveBeenCalledWith(expect.anything(), PROJECT_ID, DUB);
+    const viewer = projectsApp({ dubbingService: { deleteDub } }, { context: workspaceContext({ role: "viewer" }) });
+    expect((await viewer.request(url, remove)).status).toBe(403);
+    expect(deleteDub).toHaveBeenCalledTimes(1);
+  });
+
   test("a viewer cannot delete, move, brand or change notifications", async () => {
     const viewer = { context: workspaceContext({ role: "viewer" }) };
     const deleteProject = mock(async () => undefined);

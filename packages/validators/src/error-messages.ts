@@ -207,9 +207,19 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"This clip was edited after the dub was made. Dub the new version: it's free while the words are the same.",
 	dubbing_clip_superseded:
 		"This clip was edited after the dub was made. Dub the new version: it's free while the words are the same.",
+	dub_delete_in_progress:
+		"This dub is still being made. Delete it once it's finished.",
 	dub_video_not_started:
 		"The dub video couldn't start. Use Render again to try once more.",
 	export_bundle_source_superseded: "The bundle source changed. Create a new export bundle.",
+	export_delete_in_progress:
+		"This export is still being made. Delete it once it's finished.",
+	export_delete_busy:
+		"An editor package, a ZIP or a thumbnail is being made from this export. Delete the export once that's finished.",
+	export_has_open_proposal:
+		"A post waiting in your publishing queue uses this export. Reject the post in your calendar's Queue, then delete the export.",
+	export_has_publication_history:
+		"This export was scheduled, posted or sent for review, so it's kept as the record. Delete the project to remove it.",
 	editor_package_source_not_ready:
 		"This format hasn't finished rendering yet. Prepare the editor package once its video is ready.",
 	editor_package_unsupported_source:

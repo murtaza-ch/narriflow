@@ -95,6 +95,17 @@ export function createExportsRoutes(deps: ExportsRouteDeps) {
       },
     )
 
+    // Permanently deletes one export with its files, share links and Editor Packages. Refused with
+    // `export_has_publication_history` once a post or review names it, and while something still uses it.
+    .delete(
+      "/workspace/exports/:exportId",
+      uuidParams("exportId"),
+      async (c) => {
+        await clipExportService.deleteExport(getActor(c), c.req.valid("param").exportId);
+        return c.json({ ok: true as const }, 200);
+      },
+    )
+
     .post(
       "/projects/:id/export-bundles",
       uuidParams("id"),

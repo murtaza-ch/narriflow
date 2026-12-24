@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
-import { dubTargetLanguageSchema, type RequestClipDubInput } from "@narriflow/validators";
+import { dubTargetLanguageSchema, userErrorMessage, type RequestClipDubInput } from "@narriflow/validators";
 import { dubbingService } from "./dubbing.service";
 import { withExecutionDispatches } from "./execution-dispatch-runtime";
+import * as release from "./media-cleanup-release";
 import { ProcessingUsage } from "./processing-usage";
 import * as progressOutbox from "./progress-outbox";
 import { withServiceEnvironment } from "./runtime-environment";
@@ -10,7 +11,7 @@ import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { workspaceService } from "./workspace.service";
 
 /**
- * What a dub costs and when it is free, over a fake at the Prisma boundary. The
+ * What a dub costs, when it is free and what deleting one leaves, over a fake at the Prisma boundary. The
  * lifecycle's locks and hand-offs are stubbed and recorded; the clip document,
  * the segment plan, the price and the voice's identity are the real ones.
  */
@@ -39,14 +40,22 @@ function clipRow(options: { endSec?: number; text?: string } = {}) {
 
 type Dub = Record<string, unknown> & { id: string; status: string };
 function world(options: { clip?: ReturnType<typeof clipRow>; tier?: string } = {}) {
-  const state = { clip: options.clip ?? clipRow(), dubs: [] as Dub[], debits: [] as Array<Record<string, unknown>>, exports: [] as Array<Record<string, unknown>>, events: [] as Array<Record<string, unknown>>, handoffs: 0 };
+  const state = { clip: options.clip ?? clipRow(), dubs: [] as Dub[], debits: [] as Array<Record<string, unknown>>, exports: [] as Array<Record<string, unknown>>, events: [] as Array<Record<string, unknown>>, handoffs: 0, released: [] as unknown[] };
   const tier = options.tier ?? "pro";
   const fits = (row: Record<string, unknown>, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, want]) => {
     const value = row[key] ?? null;
     if (want && typeof want === "object") return "in" in want ? (want.in as unknown[]).includes(value) : "not" in want ? value !== want.not : fits((value ?? {}) as Record<string, unknown>, want as Record<string, unknown>);
     return want === undefined || value === want;
   });
-  const find = async ({ where }: { where: Record<string, unknown> }) => state.dubs.find((row) => fits(row, where)) ?? null;
+  const find = async ({ where: { project, ...where }, select }: { where: Record<string, unknown>; select?: Record<string, unknown> }) => {
+    if (project) expect(project).toMatchObject({ workspaceId: SCOPE.workspaceId });
+    const row = state.dubs.find((dub) => fits(dub, where));
+    if (!row || !select?.reuses) return row ?? null;
+    // The delete's read, with the dubs around it.
+    const players = (id: unknown) => state.dubs.filter((dub) => dub.voiceDubId === id && dub.id !== row.id);
+    const voice = state.dubs.find((dub) => dub.id === row.voiceDubId);
+    return { ...row, reuses: players(row.id), voiceDub: voice ? { ...voice, reuses: players(voice.id) } : null };
+  };
   const tx = {
     $queryRaw: async (query: TemplateStringsArray) => {
       const sql = query.join("?");
@@ -60,7 +69,12 @@ function world(options: { clip?: ReturnType<typeof clipRow>; tier?: string } = {
     workflowEvent: { aggregate: async () => ({ _max: { seq: 7 } }) },
     clipDub: {
       findFirst: find, findUniqueOrThrow: find,
-      findMany: async ({ where }: { where: Record<string, unknown> }) => state.dubs.filter((row) => fits(row, where)),
+      findMany: async ({ where: { project: _project, ...where } }: { where: Record<string, unknown> }) => state.dubs.filter((row) => fits(row, where)),
+      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => Object.assign(state.dubs.find((row) => row.id === where.id)!, data),
+      deleteMany: async ({ where }: { where: { id: { in: string[] } } }) => {
+        // A dub goes with the dub whose voice it plays, as the foreign key says.
+        state.dubs = state.dubs.filter((row) => ![row.id, row.voiceDubId].some((id) => where.id.in.includes(id as string)));
+      },
       create: async ({ data }: { data: Record<string, unknown> }) => {
         const row = { id: crypto.randomUUID(), provider: "openai", errorCode: null, videoErrorCode: null, translatedText: null, audioStorageKey: null, audioSizeBytes: null, durationSec: null,
           completedAt: null, voiceDubId: null, export: null, createdAt: new Date(), updatedAt: new Date(), ...data } as unknown as Dub;
@@ -70,7 +84,8 @@ function world(options: { clip?: ReturnType<typeof clipRow>; tier?: string } = {
     },
     dubCreditDebit: { create: async ({ data }: { data: Record<string, unknown> }) => void state.debits.push(data) },
     projectAnalyticsEvent: { create: async ({ data }: { data: Record<string, unknown> }) => void state.events.push(data) },
-    clipExport: { upsert: async ({ create }: { create: Record<string, unknown> }) => { state.exports.push(create); return { ...create, id: "export-1" }; } },
+    clipExport: { upsert: async ({ create }: { create: Record<string, unknown> }) => { state.exports.push(create); return { ...create, id: "export-1" }; },
+      delete: async ({ where }: { where: { id: string } }) => { for (const dub of state.dubs) if ((dub.export as { id: string } | null)?.id === where.id) dub.export = null; } },
   };
   const client = { ...tx, $transaction: async (work: (value: unknown) => Promise<unknown>) => work(tx) };
   const database = () => createDatabaseScope({ createClient: () => ({ client: client as never, dispose: async () => {} }) });
@@ -84,6 +99,7 @@ function world(options: { clip?: ReturnType<typeof clipRow>; tier?: string } = {
     state.dubs.find((row) => row.id === dub.id)!.workflowRun = input;
     return { ...run, handoff: dub };
   }) as never);
+  stub(release, "releaseExecutionFiles", (async (_tx: unknown, where: Record<string, unknown>) => void state.released.push(where)) as never);
   stub(progressOutbox, "flushProjectProgressDrains", (async () => []) as never);
   stub(ProcessingUsage.prototype, "admitFeatureDebit", (async () => ({ periodStart: new Date("2026-12-01T00:00:00Z"), remainingSeconds: 0 })) as never);
 
@@ -92,6 +108,12 @@ function world(options: { clip?: ReturnType<typeof clipRow>; tier?: string } = {
     state,
     request: (overrides: Partial<RequestClipDubInput> = {}, key: string = crypto.randomUUID()) => run(() => dubbingService.requestClipDub(SCOPE, PROJECT, key, input(overrides))),
     quote: () => run(() => dubbingService.quoteClipDub(SCOPE, PROJECT, CLIP)),
+    remove: (dubId: string) => run(() => dubbingService.deleteDub(SCOPE, PROJECT, dubId)),
+    listed: async () => (await run(() => dubbingService.listProjectDubs(SCOPE, PROJECT))).map((dub) => dub.id),
+    render: (dubId: string) => run(() => dubbingService.renderDubVideo(SCOPE, PROJECT, dubId)),
+    download: (dubId: string) => run(() => dubbingService.getDubDownloadUrl(SCOPE, PROJECT, dubId)),
+    /** The dub's video, in one format. */
+    video: (dubId: string, status: string) => { state.dubs.find((row) => row.id === dubId)!.export = { id: `video-${dubId}`, status, errorCode: null, variants: [{ status, storageKey: status === "completed" ? `${dubId}.mp4` : null, sizeBytes: null, errorCode: null }] }; },
     /** The accepted dub's voice is ready. */
     complete: () => Object.assign(state.dubs.at(-1)!, { status: "completed", translatedText: "Hola.", audioStorageKey: "execution/1/t/o/audio", audioSizeBytes: 90n, durationSec: 4,
       audioArtifactId: crypto.randomUUID(), timingArtifactId: crypto.randomUUID(), completedAt: new Date() }),
@@ -197,5 +219,96 @@ describe("a voice the clip already has is free", () => {
     expect(await w.quote()).toMatchObject({ freeVoices: [] });
     await w.request();
     expect(w.state.debits).toHaveLength(2);
+  });
+});
+
+describe("deleting a dub", () => {
+  const voiceFiles = (...runs: unknown[]) => ({ attempt: { dispatch: { subjectKind: "workflow_run", subjectId: { in: runs } } } });
+  const videoFile = (...ids: string[]) => ({ storageKey: { in: ids.map((id) => `${id}.mp4`) } });
+  async function dubbed() {
+    const w = world();
+    const { dub } = await w.request();
+    w.complete();
+    w.video(dub.id, "completed");
+    return { w, first: dub.id, run: w.state.dubs[0]!.workflowRunId };
+  }
+
+  test("takes its video and its voice, and the same dub costs credits again", async () => {
+    const { w, first, run } = await dubbed();
+    await w.remove(first);
+    expect(w.state.dubs).toEqual([]);
+    expect(w.state.released).toEqual([voiceFiles(run), videoFile(first)]);
+    expect(await w.quote()).toMatchObject({ credits: 5, freeVoices: [] });
+    await w.request();
+    expect(w.state.debits).toHaveLength(2);
+  });
+
+  test("a voice another dub plays stays, hidden, and the deleted dub can be made again free", async () => {
+    const { w, first } = await dubbed();
+    const finishedAt = w.state.dubs[0]!.updatedAt;
+    const second = (await w.request({ aspectRatio: "1:1", quotedCredits: 0 })).dub.id;
+    await w.remove(first);
+    expect(await w.listed()).toEqual([second]);
+    expect(w.state.dubs[0]).toMatchObject({ id: first, removedAt: expect.any(Date), updatedAt: finishedAt, audioStorageKey: "execution/1/t/o/audio", export: null });
+    // Only its video goes: the other dub still plays the voice.
+    expect(w.state.released).toEqual([videoFile(first)]);
+    for (const gone of [w.remove(first), w.render(first), w.download(first)]) expect((await refusal(gone)).code).toBe("dub_not_found");
+
+    expect(await w.quote()).toMatchObject({ freeVoices: [{ voice: "marin" }] });
+    const again = (await w.request({ quotedCredits: 0 })).dub.id;
+    expect(await w.listed()).toEqual([second, again]);
+    expect(w.state.dubs.at(-1)).toMatchObject({ voiceDubId: first });
+    expect(w.state.debits).toHaveLength(1);
+  });
+
+  test("a hidden voice goes with the last dub that plays it", async () => {
+    const { w, first, run } = await dubbed();
+    const second = (await w.request({ aspectRatio: "1:1", quotedCredits: 0 })).dub.id, third = (await w.request({ aspectRatio: "16:9", quotedCredits: 0 })).dub.id;
+    await w.remove(first);
+    await w.remove(second);
+    expect(w.state.dubs.map((dub) => dub.id)).toEqual([first, third]);
+    w.state.released = [];
+    await w.remove(third);
+    expect(w.state.dubs).toEqual([]);
+    expect(w.state.released).toContainEqual(voiceFiles(run));
+  });
+
+  test("deleting a dub that plays another's voice leaves that dub alone", async () => {
+    const { w, first } = await dubbed();
+    const second = (await w.request({ aspectRatio: "1:1", quotedCredits: 0 })).dub.id;
+    await w.remove(second);
+    expect(await w.listed()).toEqual([first]);
+    expect(w.state.dubs[0]!.removedAt ?? null).toBeNull();
+    expect(w.state.released).toEqual([voiceFiles(), videoFile()]);
+  });
+
+  test("the same request sent again after the delete makes the dub again, never the deleted one", async () => {
+    const w = world(), key = crypto.randomUUID();
+    const first = (await w.request({}, key)).dub.id;
+    w.complete();
+    await w.request({ aspectRatio: "1:1", quotedCredits: 0 });
+    await w.remove(first);
+    const replay = (await w.request({ quotedCredits: 0 }, key)).dub;
+    expect(replay.id).not.toBe(first);
+    expect(w.state.debits).toHaveLength(1);
+  });
+
+  test("is refused while the dub, its run or its video is being made; a failed one can go", async () => {
+    const w = world();
+    const { dub } = await w.request();
+    const busy = async () => expect(await refusal(w.remove(dub.id))).toMatchObject({ code: "dub_delete_in_progress", kind: "conflict", message: userErrorMessage("dub_delete_in_progress") });
+    await busy();
+    w.state.dubs[0]!.status = "processing";
+    await busy();
+    // The dub failed, and its run has not ended yet: without the dub nothing would end it.
+    w.state.dubs[0]!.status = "failed";
+    w.state.dubs[0]!.workflowRun = { status: "running" };
+    await busy();
+    w.state.dubs[0]!.workflowRun = { status: "failed" };
+    w.video(dub.id, "rendering");
+    await busy();
+    w.video(dub.id, "failed");
+    await w.remove(dub.id);
+    expect(w.state.dubs).toEqual([]);
   });
 });

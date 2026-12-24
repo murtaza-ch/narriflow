@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { MediaCleanupObligation } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { mediaCleanupObjectRetainUntil, SUPERSEDED_RENDER_PARK_MS } from "./media-cleanup-holds";
+import { renderGroupExportIdentity } from "./render-group-contract";
 import { createMediaCleanupControl, MEDIA_CLEANUP_HOLD_BUDGET_MS, MEDIA_CLEANUP_PAGE_GRID_MS, MEDIA_CLEANUP_PAGE_LIMIT, queueMediaCleanupBatchWithinTransaction, type MediaCleanupHold, type MediaCleanupStorage } from "./media-cleanup-control";
 
 /** An in-memory stand-in for the statements the cleanup page sends. It answers
@@ -317,13 +318,14 @@ describe("coded holds", () => {
 
   test("a superseded render file is deleted one grace after its parking, and a hold between looks restarts the grace", async () => {
     const key = "execution/1/t/o/variant", group = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", clip = "88888888-8888-4888-8888-888888888888", project = "11111111-1111-4111-8111-111111111111";
+    const exportIdentity = renderGroupExportIdentity({ clipId: clip, exportId: null, editorRevision: 1, resolution: "1080p", watermark: false });
     const renders: Array<{ clipId: string; exportVariantId: string | null; storageKey: string | null }> = [{ clipId: clip, exportVariantId: null, storageKey: "execution/1/t2/o/newer" }];
     const none = { findUnique: async () => null };
     const f = fake({ visualAsset: none, audioAsset: none, brandFont: none,
       executionArtifact: { findUnique: async ({ where }: { where: { storageKey: string } }) => where.storageKey === key
         ? { id: "artifact", storageKey: key, role: "render_variant", attemptToken: "token", committedAt: at(-1), grantExpiresAt: at(-200_000), attempt: { operationDeadlineAt: at(-200_000) } } : null },
       executionAttempt: { findUniqueOrThrow: async () => ({ dispatch: { subjectKind: "render_group", subjectId: group } }) },
-      renderGroup: { findUnique: async () => ({ clipId: clip, status: "completed", workflowRun: { projectId: project, status: "completed" } }) },
+      renderGroup: { findUnique: async () => ({ clipId: clip, exportIdentity, status: "completed", workflowRun: { projectId: project, status: "completed" } }) },
       project: { findUnique: async () => ({ purgeStartedAt: null, sourceStorageKey: "projects/p/source.mp4" }) },
       clip: { findFirst: async () => ({ id: clip }) },
       clipRender: { findFirst: async ({ where }: { where: Record<string, unknown> }) => renders.find(row => Object.entries(where).every(([column, value]) => row[column as keyof typeof row] === value)) ?? null },

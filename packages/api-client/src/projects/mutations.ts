@@ -54,6 +54,11 @@ export const projectCommands = {
       .then((response) => response.json());
   },
 
+  /** Permanent. Treat a 404 `dub_not_found` as success: the dub is already gone. Refused with `dub_delete_in_progress` while it is being made. */
+  deleteDub(client: ProjectsClient, projectId: string, dubId: string) {
+    return client.projects[":id"].dubs[":dubId"].$delete({ param: { id: projectId, dubId } }).then((response) => response.json());
+  },
+
   /** Permanent. Treat a 404 `project_not_found` as success: the Project is already gone. */
   remove(client: ProjectsClient, projectId: string) {
     return client.projects[":id"].$delete({ param: { id: projectId } }).then((response) => response.json());

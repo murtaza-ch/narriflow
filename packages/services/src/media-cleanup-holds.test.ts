@@ -5,6 +5,7 @@ import { selectionExecutionObjectRetainUntil } from "./execution-object-cleanup"
 import { ASSET_LIBRARY_DELETE_GRACE_MS, holdRevisitAt, mediaCleanupObjectRetainUntil, SUPERSEDED_RENDER_PARK_MS } from "./media-cleanup-holds";
 import { PROJECT_HELD_REVISIT_MS, SUPERSEDED_RENDER_GRACE_MS } from "./media-cleanup-contract";
 import { publicationObjectIsHeld } from "./publication-cleanup";
+import { renderGroupExportIdentity } from "./render-group-contract";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -409,7 +410,8 @@ describe("a superseded render file is released after a 24-hour grace; every othe
 
   type Render = { clipId: string; exportVariantId: string | null; status: string; storageKey: string | null };
   interface World {
-    group?: { status?: string; run?: string };
+    /** `exportId` makes it an export's group; `exportDeleted` says a person deleted that export. */
+    group?: { status?: string; run?: string; exportId?: string; exportDeleted?: boolean };
     project?: ProjectRow | null;
     /** Every ClipRender of the Clip. By default the ordinary row holds a newer file. */
     renders?: Render[];
@@ -429,7 +431,8 @@ describe("a superseded render file is released after a 24-hour grace; every othe
   /** Answers each lookup by the columns it filters on, so a hold that asks the wrong row or Clip gets nothing. */
   function world(over: World = {}) {
     const renders = over.renders ?? [ordinary("completed", NEWER_KEY)];
-    const group = { id: GROUP, clipId: CLIP, status: over.group?.status ?? "completed", workflowRun: { projectId: PROJECT, status: over.group?.run ?? "completed" } };
+    const exportIdentity = renderGroupExportIdentity({ clipId: CLIP, exportId: over.group?.exportId ?? null, editorRevision: 1, resolution: "1080p", watermark: false });
+    const group = { id: GROUP, clipId: CLIP, exportIdentity, status: over.group?.status ?? "completed", workflowRun: { projectId: PROJECT, status: over.group?.run ?? "completed" } };
     const clip = { id: CLIP, projectId: PROJECT, previewStorageKey: over.clipPreview === undefined ? "execution/1/p2/o/newer.mp4" : over.clipPreview };
     const named = (keys: string[] | undefined, key: string, clipId: string) => (keys ?? []).includes(key) && clipId === CLIP ? { id: "row" } : null;
     return {
@@ -450,6 +453,7 @@ describe("a superseded render file is released after a 24-hour grace; every othe
         renders.find((row) => Object.entries(where).every(([column, value]) => row[column as keyof Render] === value)) ? { id: "render" } : null },
       clipExportVariant: { findFirst: async ({ where }: { where: { storageKey: string; export: { clipId: string } } }) => named(over.exportVariants, where.storageKey, where.export.clipId) },
       frozenPublicationState: { findFirst: async ({ where }: { where: { storageKey: string; clipExport: { clipId: string } } }) => named(over.frozen, where.storageKey, where.clipExport.clipId) },
+      clipExport: { findUnique: async ({ where }: { where: { id: string } }) => (where.id === over.group?.exportId && !over.group.exportDeleted ? { id: where.id } : null) },
       clipDub: { findFirst: async () => null },
     } as never;
   }
@@ -519,6 +523,19 @@ describe("a superseded render file is released after a 24-hour grace; every othe
     expect(await retain({ renders: [] }, VARIANT_KEY, parked(SUPERSEDED_RENDER_PARK_MS))).toBeNull();
   });
 
+  test("a deleted export's file goes after the grace, whatever the Project and the Clip's own render have left", async () => {
+    const left: World[] = [{}, { project: sourceRetired }, { renders: [ordinary("failed", null)] }, { project: sourceRetired, renders: [] }];
+    for (const over of left) {
+      const deleted: World = { ...over, group: { exportId: OTHER_ID, exportDeleted: true } };
+      expect(await retain(deleted, VARIANT_KEY)).toEqual(GRACE);
+      expect(await retain(deleted, VARIANT_KEY, parked(SUPERSEDED_RENDER_PARK_MS))).toBeNull();
+    }
+    // An export that still exists keeps the rules of every other render, and a file another row names stays.
+    expect(await retain({ project: sourceRetired, group: { exportId: OTHER_ID } }, VARIANT_KEY, parked(2 * DAY))).toEqual(PROJECT_HOLD);
+    expect(await retain({ group: { exportId: OTHER_ID, exportDeleted: true }, frozen: [VARIANT_KEY] }, VARIANT_KEY)).toEqual(PROJECT_HOLD);
+    expect(await retain({ group: { exportId: OTHER_ID, exportDeleted: true, run: "running" } }, VARIANT_KEY)).toEqual(DAILY);
+  });
+
   test("a purging or missing Project releases at once, with no grace", async () => {
     for (const project of [purging, null]) {
       expect(await retain({ project }, VARIANT_KEY)).toBeNull();
@@ -543,6 +560,33 @@ describe("a superseded render file is released after a 24-hour grace; every othe
       expect(await retain({ clipPreview: "execution/1/p2/o/newer.mp4" }, key, parked(2 * DAY))).toEqual(PROJECT_HOLD);
       expect(await retain({ project: sourceRetired, clipPreview: null }, key)).toEqual(PROJECT_HOLD);
     }
+  });
+});
+
+describe("a dubbing run's files", () => {
+  const PROJECT_HOLD = new Date(now.getTime() + 30 * DAY), GRACE = { until: new Date(now.getTime() + SUPERSEDED_RENDER_PARK_MS), code: "object_superseded" };
+  const retain = (over: { dub?: boolean; run?: string; stage?: string; project?: ProjectRow | null }, row: Partial<MediaCleanupObligation> = {}) => mediaCleanupObjectRetainUntil(assignedTx("workflow_run", {
+    workflowRun: { findUnique: async () => ({ projectId: PROJECT, stage: over.stage ?? "dubbing", status: over.run ?? "completed" }) },
+    clipDub: { findUnique: async ({ where }: { where: { workflowRunId: string } }) => (over.dub && where.workflowRunId === OTHER_ID ? { id: "dub" } : null) },
+  }, over.project === undefined ? live : over.project), intent(row), now);
+  const parked = { failureCode: "object_superseded", updatedAt: new Date(now.getTime() - SUPERSEDED_RENDER_PARK_MS) };
+
+  test("stay while the dub's row does, also a removed one that keeps its voice for other dubs", async () => {
+    expect(await retain({ dub: true })).toEqual(PROJECT_HOLD);
+    expect(await retain({ dub: true }, parked)).toEqual(PROJECT_HOLD);
+  });
+
+  test("go after the grace once the dub is deleted, and never while its run is live", async () => {
+    for (const run of ["completed", "failed", "cancelled"]) {
+      expect(await retain({ run })).toEqual(GRACE);
+      expect(await retain({ run }, parked)).toBeNull();
+    }
+    expect(await retain({ run: "running" }, parked)).toEqual(new Date(now.getTime() + DAY));
+  });
+
+  test("other runs keep their Project hold, and a purge releases at once", async () => {
+    expect(await retain({ stage: "transcription" }, parked)).toEqual(PROJECT_HOLD);
+    expect(await retain({ dub: true, project: purging })).toBeNull();
   });
 });
 

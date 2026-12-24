@@ -24,9 +24,11 @@ let runtime: ApiRuntime;
 let stream: UseProgressStreamOptions;
 const downloads: [string, string][] = [];
 const prompts: { tier: string | null }[] = [];
+/** Where the page went when it left. */
+const left: string[] = [];
 
 mock.module("next/navigation", () => ({
-	useRouter: () => ({ push() {} }),
+	useRouter: () => ({ push() {}, replace: (path: string) => left.push(path) }),
 	useParams: () => ({ projectId: PROJECT, clipId: CLIP, exportId: EXPORT }),
 	notFound: () => { throw new Error("not found"); },
 }));
@@ -78,7 +80,7 @@ beforeAll(async () => {
 				if (failRead) return failRead();
 				return Response.json(structuredClone(server));
 			}
-			posts.push({ path, body: await request.json() });
+			posts.push({ path: request.method === "DELETE" ? `DELETE ${path}` : path, body: request.method === "DELETE" ? null : await request.json() });
 			return answer(path);
 		}) as unknown as typeof fetch,
 	});
@@ -97,6 +99,7 @@ afterEach(async () => {
 	posts = [];
 	downloads.length = 0;
 	prompts.length = 0;
+	left.length = 0;
 });
 afterAll(() => browser.happyDOM.close());
 
@@ -117,7 +120,7 @@ const item = (extra: Partial<EditorPackageView>): EditorPackageView => ({
 const ready = (leftMs = 20 * HOUR) =>
 	item({ status: "ready", progress: null, sizeBytes: 312 * 1024 * 1024, expiresAt: new Date(Date.now() + leftMs).toISOString() });
 
-async function open(detail: ClipExportDetail, locked: { requirement: string; tier: "pro" } | null = null, canPrepare = true) {
+async function open(detail: ClipExportDetail, locked: { requirement: string; tier: "pro" } | null = null, canPrepare = true, canEdit = false) {
 	const { createRoot } = await import("react-dom/client");
 	const { ChakraProvider } = await import("@chakra-ui/react");
 	const { system } = await import("@narriflow/ui/theme");
@@ -139,7 +142,7 @@ async function open(detail: ClipExportDetail, locked: { requirement: string; tie
 						initialSeq={lastSeq}
 						editorPackageRequirement={locked?.requirement ?? null}
 						editorPackageUpgrade={locked ? { tier: locked.tier, headline: "Upgrade to edit in your own editor" } : null}
-						canEdit={false}
+						canEdit={canEdit}
 						canPrepare={canPrepare}
 						publishingUpgrade={null}
 						canSendForReview={false}
@@ -385,3 +388,38 @@ test("each format has its own package, and its percent resumes when it is picked
 	await pick("9:16");
 	expect(Number(bars()[0]!.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(before);
 }, 20_000);
+
+test("deleting asks first, then leaves for the Exports page without reading the deleted export again", async () => {
+	await open(page(), null, true, true);
+	answer = () => Response.json({ ok: true });
+	await click("Delete");
+	await until(() => row("Delete export") !== undefined);
+	expect(text(browser.document.body)).toContain('Delete this export of "A clip"?');
+	expect(posts).toEqual([]);
+	const before = reads;
+	await click("Delete export");
+	await until(() => left.length > 0);
+	expect(posts).toEqual([{ path: `DELETE /api/workspace/exports/${EXPORT}`, body: null }]);
+	expect(left).toEqual(["/exports"]);
+	expect(reads).toBe(before);
+}, 20_000);
+
+test("a refused delete keeps the page and says why in the dialog", async () => {
+	await open(page(), null, true, true);
+	answer = () => refusal(409, "export_has_publication_history", "server words");
+	await click("Delete");
+	await until(() => row("Delete export") !== undefined);
+	await click("Delete export");
+	await until(() => text(browser.document.body).includes("it's kept as the record"));
+	expect(left).toEqual([]);
+	expect(row("Delete export")!.disabled).toBe(false);
+}, 20_000);
+
+test("an export that is still rendering, or a member who can't edit, gets no delete", async () => {
+	await open(page([], [variant(TALL, "9:16", { status: "rendering", hasAsset: false })], { status: "rendering", progress: 40 }), null, true, true);
+	expect(row("Delete")).toBeUndefined();
+	await act(async () => root!.unmount());
+	runtime.queryClient.clear();
+	await open(page());
+	expect(row("Delete")).toBeUndefined();
+});
